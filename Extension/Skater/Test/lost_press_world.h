@@ -127,6 +127,9 @@ struct World {
     // The game ends this launch itself at that step, held or not, and shows trick 0
     // for the one step. AC329 pack1 and pack5, and flips before them.
     unsigned launch_drops=0;
+    // A flip its launch took shows as the jump, 1 or 0, for about 0.25 s and then as
+    // none, never as itself. That launch is used up. AC475, 13 of 13 flips.
+    bool hides_flip=false;
     unsigned took_off=0; // When the first jump left the ground.
     // Steps published after the packet before them was read and before it was
     // delivered. Those two take separate locks, so a step can fall between.
@@ -169,6 +172,7 @@ struct World {
         unsigned lean=0;
         bool leaned=false;
         unsigned flip_at=0;
+        unsigned taken_at=0;
         bool flip_live=false,flick=false,launch_over=false;
         std::uint64_t flicked=0;
         unsigned leave=0;
@@ -182,7 +186,8 @@ struct World {
             auto p=at(k);
             p.fakie=stance_at && k>=stance_at;
             p.feet=push_feet && pushed_at && k>=pushed_at && k<pushed_at+push_feet;
-            if(flip_live && air(p.state) && k>=flip_at+2 && k<flip_at+10)p.flip=2;
+            if(hides_flip && !flick && taken_at && air(p.state))p.flip=k<taken_at+8?1:-1;
+            else if(flip_live && air(p.state) && k>=flip_at+2 && k<flip_at+10)p.flip=2;
             else if(launch_drops && leave && air(p.state) && k>=leave+launch_drops)p.flip=k==leave+launch_drops?0:-1;
             return p;
         };
@@ -196,6 +201,7 @@ struct World {
                     (void)fixture::delivery.intent(fixture::next_ticket,now);
                     (void)fixture::delivery.commit(fixture::next_ticket,now);
                     started.push_back(fixture::selection);
+                    if(hides_flip) {taken_at=k;launch_over=true;}
                 }
                 if(!flick && k==flip_at+2) {
                     (void)fixture::delivery.initialize(fixture::next_ticket,now);
@@ -209,7 +215,7 @@ struct World {
             const auto before=fixture::observed;
             fixture::observed=native.observe(now,{1,2,3,4,5},sample(p),{true,p.flip,6},false,.033f);
             if(p.state==200 || (p.state==201 && !air(before.state))) {
-                if(!air(before.state))launch_over=false;
+                if(!air(before.state)) {launch_over=false;taken_at=0;}
                 leave=k;
             }
             fixture::actor_trick=air(p.state)?std::optional<int>(p.flip==-1?1:p.flip):std::nullopt;

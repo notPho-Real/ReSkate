@@ -86,7 +86,9 @@ struct Late {
     std::array<float,3> shift{-.2746f,0,0};
     bool noted=true,online_owner=true;
     std::uint16_t also=0;
-    bool landing=false,target=false;
+    bool landing=false;
+    bool target=true;             // The game goes on aiming at the rail, AC477 ten of ten.
+    unsigned step=16;             // The Deck plays at 33.
     std::uint64_t pop=0;          // Until when the jump's own trick shows.
 };
 // What he was given sideways: the sum over the flight that was left.
@@ -101,11 +103,11 @@ inline float gained(const Late& c) {
     take_off(127);
     grind_target::test_target->targeting=c.target;
     float way=0;
-    for(std::uint64_t at=144;at<844;at+=16) {
-        if(c.landing && at==400) {
+    for(std::uint64_t at=144;at<844;at+=c.step) {
+        if(c.landing && at>=400 && at<400+c.step) {
             auto& f=fixture::observed;
             f.airborne=false;f.state=100;f.contacts=0xc000;++f.action_generation;++f.contact_generation;
-            fixture::step(at);pad(0,at+1);take_off(at+16);at+=16;continue;
+            fixture::step(at);pad(0,at+1);take_off(at+16);continue;
         }
         if(c.pop && at<c.pop && fixture::observed.flip_id==-1){fixture::observed.flip_id=1;++fixture::observed.selection_generation;}
         if(c.pop && at>=c.pop && fixture::observed.flip_id==1){fixture::observed.flip_id=-1;++fixture::observed.selection_generation;}
@@ -113,7 +115,7 @@ inline float gained(const Late& c) {
         fixture::step(at);
         cp::execute_air_motion(3,at,curve);
         pad(at>=c.press && at<c.release?static_cast<std::uint16_t>(y|c.also):std::uint16_t{},at+1);
-        way+=submitted[0]*.016f;
+        way+=submitted[0]*static_cast<float>(c.step)*.001f;
     }
     check(submits<=1,"one correction in a flight");
     return way;
@@ -125,7 +127,7 @@ inline void late() {
         const float way=gained({.press=press});
         const float most=.27f/1.7f*1000.f;
         if(844.f-static_cast<float>(press)>most+40)check(close_to(way,-.2746f),"pressed in time he ends at the rail");
-        else check(close_to(way,0) || close_to(way,-.2746f),"too late changes nothing");
+        else check(close_to(way,0) || (way<-.2746f+.13f && way>-.2746f-.03f),"too late changes nothing, or he ends just short of the rail");
     }
     for(const std::uint64_t pop:{200u,320u,480u})
         check(close_to(gained({.press=190,.pop=pop}),-.2746f),"pressed while the jump's own trick still shows");
@@ -138,8 +140,90 @@ inline void late() {
     check(close_to(gained({.press=190,.release=300}),0),"let go before the way down");
     check(close_to(gained({.also=0x4000}),0),"another button held stops it");
     check(close_to(gained({.press=440,.landing=true}),0),"a plan ends with its flight");
-    check(close_to(gained({.target=true}),0),"the game has its rail already");
+    check(close_to(gained({.target=false}),-.2746f),"and when the game has lost its aim");
+    // AC477, all with the rail at x 51 and a step of 33 ms: pressed after takeoff, tapped
+    // at the top, tapped just before the rail, a fast 50-50, and 20 degrees from either side.
+    struct Ride {std::uint64_t press,release;float shift;const char* name;};
+    for(const auto& ride:{Ride{200,5000,-.3877f,"held just after takeoff"},Ride{460,545,-.3778f,"tapped at the top"},
+            Ride{545,625,-.2933f,"tapped just before the rail"},Ride{200,5000,-.2731f,"a fast 50-50"},
+            Ride{200,5000,-.6830f,"from the left"},Ride{200,5000,.6089f,"from the right"}})
+        for(unsigned lag=0;lag<33;lag+=8) {
+            const float way=gained({.press=ride.press+lag,.release=ride.release+lag,.shift={ride.shift,0,0},.step=33});
+            const bool there=std::abs(way-ride.shift)<.13f;
+            if(!there)std::cerr<<"rail "<<ride.name<<" +"<<lag<<": "<<way<<" of "<<ride.shift<<'\n';
+            check(there,ride.name);
+        }
     grind_target::test_target.reset();
+}
+// The whole jump, with the game of lost_press_world.h: the Ollie's own stick playback, and
+// a flip before the button. In AC477 a Varial Kickflip then a 5-0 missed the rail 4 of 4.
+struct Jump {float way{};unsigned times{},flips{};bool noted{};std::string why;};
+inline Jump jump(unsigned held,unsigned flip,unsigned press,unsigned release,bool asked,const survey::Timing& time) {
+    using namespace survey;
+    constexpr float shift=-.2680f;
+    Jump result;
+    submits=0;submitted={};
+    World w;w.time=time;w.flight=21;w.hides_flip=true;
+    w.tune=[&](cp::Definition& d) {
+        d.observe_motion=true;d.rail_entry->late_launch_input=asked;
+        cp::Rule r;r.action=cp::Action::rail_align;r.cancel_controls=0x37030;
+        r.pattern.count=1;r.pattern.window_ms=150;r.pattern.required_tags=1;
+        r.pattern.steps[0]={input::ControlSource::buttons,15,input::ControlEdge::press};
+        d.rules.push_back(r);
+    };
+    fixture::motion_available=true;fixture::motion_missing=fixture::motion_state_mismatch=fixture::motion_owner_changed=false;
+    fixture::motion_state_override=0;fixture::root_missing=fixture::root_nonfinite=false;
+    fixture::motion_position={49.26f,1.08f,-2.3f};fixture::motion_velocity={0,0,7};
+    grind_target::test_target=grind_target::Target{true,true,{}};
+    std::uint64_t off=0;
+    const auto since=[&] {return off?static_cast<unsigned>(fixture::diagnostic_clock-off):0u;};
+    std::uint64_t before=0;
+    w.polled=[&](unsigned) {
+        const auto now=fixture::diagnostic_clock;
+        const auto intent=cp::rail_entry(fixture::rider,now);
+        if(!off && fixture::observed.state==103 && intent.unassisted_launch) {
+            result.noted=true;off=before=now;
+            cp::note_unaided_launch(fixture::rider,intent,now,{shift,0,0},.79f);
+        }
+        if(!off || since()>=790)return;
+        result.way+=submitted[0]*static_cast<float>(now-before)*.001f;before=now;
+        fixture::motion_velocity={submitted[0],3.67f-9.8f*static_cast<float>(since())*.001f,7};
+        cp::execute_air_motion(3,now,curve);
+#if defined(DINGOSDK_DEV_TOOLS)
+        if(cp::LateLaunch row;cp::take_late_launch(row))result.why+=std::to_string(since())+' '+row.reason+"; ";
+#endif
+    };
+    w.pad=[&](unsigned at) {
+        input::PadOutput p{};
+        if(at>=200 && at<200+held)p.buttons|=0x1000;
+        const auto t=since();
+        if(off && flip && t>=flip && t<flip+80)p.buttons|=0x4000;
+        if(off && press && t>=press && t<release)p.buttons|=y;
+        return p;
+    };
+    w.run(60);
+    result.times=submits;result.flips=static_cast<unsigned>(w.started.size());
+    grind_target::test_target.reset();
+    return result;
+}
+inline void jumps() {
+    survey::catalog();
+    for(const unsigned poll:{8u,16u,30u})for(unsigned offset=0;offset<poll;offset+=5)for(const unsigned held:{120u,200u}) {
+        const survey::Timing time{poll,offset};
+        const auto plain=jump(held,0,0,0,true,time);
+        check(plain.noted && !plain.times,"an Ollie without the button is left alone");
+        check(!jump(held,0,120,2000,false,time).times,"nor where the layout doesn't ask");
+        for(const unsigned press:{90u,200u,330u,430u}) {
+            const auto ride=jump(held,0,press,press<400?2000u:press+120u,true,time);
+            if(ride.times!=1 || ride.way>-.15f)std::cerr<<"rail jump poll "<<poll<<'+'<<offset<<" held "<<held<<" press "<<press<<": "<<ride.times<<' '<<ride.way<<' '<<ride.why<<'\n';
+            check(ride.times==1 && ride.way<-.15f && ride.way>-.30f,"from a real Ollie he reaches the rail");
+        }
+        for(const unsigned flip:{70u,130u}) {
+            const auto ride=jump(held,flip,470,2000,true,time);
+            if(ride.flips!=1 || ride.times!=1 || ride.way>-.15f)std::cerr<<"rail flip poll "<<poll<<'+'<<offset<<" held "<<held<<" flip "<<flip<<": "<<ride.flips<<' '<<ride.times<<' '<<ride.way<<' '<<ride.why<<'\n';
+            check(ride.flips==1 && ride.times==1 && ride.way<-.15f,"and after a flip");
+        }
+    }
 }
 inline void run() {
     for(const unsigned allowance:{0u,120u,250u})tap(allowance,After::nothing);

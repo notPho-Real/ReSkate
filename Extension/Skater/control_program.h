@@ -545,6 +545,16 @@ struct WallBrace {
     bool unpressed{}; // Forgive a touch that comes before any press as well.
 };
 std::string brace_wall(std::string_view owner,const WallBrace& request,std::uint64_t now);
+// A low step the caller has measured across the rolling rider's way. The board is lifted over it
+// in time and keeps its level speed (step_up.h). A new one replaces it; it lasts one crossing.
+struct StepUp {
+    Binding binding{};
+    std::uint32_t controls{}; // A bit for each button that wants the step itself, such as a grind.
+    std::uint64_t valid_until{};
+    std::array<float,3> point{},out{}; // On the face, and level away from it.
+    float rise{}; // The top over the ground before it, in metres.
+};
+std::string step_up(std::string_view owner,const StepUp& request,std::uint64_t now);
 // Turns the board toward a direction in the current flight, with the game's own air
 // steering: the left stick is held until the board will stop there. The player's own
 // direction ends it. Nothing is written to the skater.
@@ -563,6 +573,7 @@ struct AirMotionExecution {
     Rollout rollout{};
     bool redirect{},redirect_brake{};
     bool ground{}; // A level turn of the rolling board.
+    bool lift{}; // The rolling board goes over a low step (step_up.h).
     bool keep_spin{};
     bool second_step{}; // The ground turn's first step was refused before any write.
     bool released_ollie{}; // Set only by the native static-deck launch witness.

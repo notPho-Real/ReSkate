@@ -1436,6 +1436,7 @@ public:
     virtual std::optional<control_program::AirMotionReceipt> input_ground_motion(std::string_view,
         std::uint64_t /*sequence*/,std::optional<control_program::GroundMotionRequest>,std::string&) { return std::nullopt; }
     // A measured wall whose touch is no wipeout while its button is down in a jump. Empty: taken.
+    virtual std::string input_step_up(std::string_view,control_program::StepUp) { return "step lifts are unavailable"; }
     virtual std::string input_wall_brace(std::string_view,control_program::WallBrace) { return "wall braces are unavailable"; }
     virtual std::string input_air_turn(std::string_view,std::optional<control_program::AirTurn>) { return "air turns are unavailable"; }
     struct InputContactMotion {

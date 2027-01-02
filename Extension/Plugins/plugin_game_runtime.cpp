@@ -1786,6 +1786,16 @@ public:
         request.binding=*binding;
         return control_program::brace_wall(plugin,request,now);
     }
+    std::string input_step_up(std::string_view plugin,control_program::StepUp request) override {
+        const auto now=GetTickCount64();
+        if(!input_allowed())return "gameplay input is unavailable";
+        if(auto why=boost_refusal();!why.empty())return why;
+        const auto binding=control_program::binding(plugin,now);
+        if(!binding || request.binding.session!=binding->session || request.binding.epoch!=binding->epoch)
+            return "the step belongs to another program";
+        request.binding=*binding;
+        return control_program::step_up(plugin,request,now);
+    }
     std::string input_air_turn(std::string_view plugin,std::optional<control_program::AirTurn> request) override {
         const auto now=GetTickCount64();
         if(!request)return control_program::turn_in_air(plugin,std::nullopt,now);

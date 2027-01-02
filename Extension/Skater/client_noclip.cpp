@@ -49,6 +49,8 @@
 #include "landing_rollout.h"
 #include "landing_hits.h"
 #include "ground_motion.h"
+#include "step_up.h"
+#include "rail_entry.h"
 #include "landing_redirect.h"
 #include "landing_axle.h"
 #include "landing_lane.h"
@@ -2573,7 +2575,7 @@ bool apply_input_air_motion(const control_program::AirMotionExecution& execution
         const auto position=reader.value<std::array<float,3>>(bodies.parts[addr::skater_state::board_root_body],
             addr::skater_body::body_transform_offset+12*sizeof(float));
         const auto prior_velocity=velocities[0];
-        if(execution.rollout.target>0 || execution.redirect || execution.ground) {
+        if(execution.rollout.target>0 || execution.redirect || execution.ground || execution.lift) {
             checking(simulation_time::same_step(bodies.seconds,execution.frame.physics_seconds)?
                 "other_writer":"step_time_changed");
             source_require(session_boosts_allowed() && !competition_stock_physics() &&
@@ -2607,6 +2609,9 @@ bool apply_input_air_motion(const control_program::AirMotionExecution& execution
                     source_require(control_program::landing_axle::stage(execution,position,up,sample,velocities,bodies.parts.size(),index),
                         "Steep approach changed.");
                 }
+            } else if(execution.lift) {
+                source_require(step_up::stage(execution,position,velocities,bodies.parts.size()),
+                    "The board left the measured step.");
             } else if(execution.ground) {
                 checking("rolling_changed");
                 source_require(ground_motion::stage(execution,position,velocities,spins,bodies.parts.size(),4),
@@ -2632,6 +2637,12 @@ bool apply_input_air_motion(const control_program::AirMotionExecution& execution
                 logging::log(logging::Level::info,logging::Channel::skater,
                     "ARCADE GROUND TURN sequence={} step={} prior={}/{}/{} applied={}/{}/{}",
                     execution.request.sequence,execution.frame.physics_step,
+                    prior_velocity[0],prior_velocity[1],prior_velocity[2],applied[0],applied[1],applied[2]);
+            }
+            if(execution.lift) {
+                logging::log(logging::Level::info,logging::Channel::skater,
+                    "ARCADE STEP UP step={} state={} position={}/{}/{} prior={}/{}/{} applied={}/{}/{}",
+                    execution.frame.physics_step,execution.frame.state,position[0],position[1],position[2],
                     prior_velocity[0],prior_velocity[1],prior_velocity[2],applied[0],applied[1],applied[2]);
             }
             if(execution.redirect) {
@@ -4003,6 +4014,12 @@ void noclip_physics_update(std::uintptr_t core) {
         // its hold is published below. Do not admit a second flight writer.
         if(!handoff.ticket.selected) {
             control_program::execute_air_motion(core,GetTickCount64(),apply_input_air_motion);
+#if defined(DINGOSDK_DEV_TOOLS)
+            if(control_program::LateLaunch row;control_program::take_late_launch(row))
+                logging::log(logging::Level::info,logging::Channel::skater,
+                    "ARCADE LATE RAIL sequence={} step={} reason=\"{}\" shift={}/{} left={} sideways={}/{}",
+                    row.sequence,row.step,row.reason,row.shift[0],row.shift[2],row.left,row.speed[0],row.speed[1]);
+#endif
             control_program::execute_resistance(core,GetTickCount64(),apply_input_resistance);
         }
     }
