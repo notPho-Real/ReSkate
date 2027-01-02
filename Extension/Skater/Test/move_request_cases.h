@@ -392,6 +392,29 @@ inline void double_tap_late_cases() {
         check(with.started.empty() || one.flips.empty() || with.flips[0]==one.flips[0],"a short jump still flips at once");
     }
 }
+// AC475: a Varial Kickflip and a second X 0.08 s later. The jump had taken the first
+// flip, so the second was sent as a flick in the air instead. The game made an
+// Impossible of it that could not land, 3 of 6.
+inline void double_tap_taken_cases() {
+    unsigned taken{},later{};
+    for(auto ti:timings())for(unsigned x=430;x<700;x+=19)for(const unsigned gap:{50u,80u,110u,140u}) {
+        World w;w.time=ti;w.flight=30;w.hides_flip=true;w.tune=double_tap_rules;
+        w.pad=[=](unsigned n){return pads({{200,320,A},{x,x+gap/2,X},{x+gap,x+gap+40,X}},n);};
+        if(!polled(ti,x,x+gap/2) || !polled(ti,x+gap/2,x+gap) || !polled(ti,x+gap,x+gap+40))continue;
+        w.run(64);
+        check(w.started.size()==1,"two quick presses turn the board once");
+        taken+=w.started==std::vector<int>{4};
+        World again;again.time=ti;again.flight=40;again.hides_flip=true;again.tune=double_tap_rules;
+        again.pad=[=](unsigned n){return pads({{200,320,A},{x,x+40,X},{x+230,x+270,X}},n);};
+        again.run(64);
+        const bool twice=again.started==std::vector<int>{4,4};
+        later+=twice;
+        check(again.started==std::vector<int>{4} || (twice && again.flips[1]>=again.flips[0]+240),
+            "a flip of its own waits until the board is done with the first");
+    }
+    check(taken>20,"the first of them, once the jump has taken it");
+    std::cout<<"double tap after the takeoff: first flip kept "<<taken<<", later flips "<<later<<'\n';
+}
 inline void double_tap_order_cases() {
     for(auto ti:timings()) {
         World w;w.time=ti;w.tune=double_tap_rules;
@@ -401,7 +424,8 @@ inline void double_tap_order_cases() {
         const auto slow=tapped(ti,{{560,600,X},{560+190,790,X}});
         check(std::ranges::find(slow.started,10)==slow.started.end(),"a press after the time is a flip of its own");
         const auto three=tapped(ti,{{560,585,X},{610,635,X},{660,685,X}});
-        check(std::ranges::count(three.started,10)==1,"three quick taps give the second flip once");
+        check(three.started==std::vector<int>{10} || three.started==std::vector<int>{4},
+            "three quick taps give one flip, the first if the jump had taken it already");
     }
 }
 inline void finger_rules(cp::Definition& d) {
@@ -685,6 +709,7 @@ inline void move_cases() {
     single_tap_cases();
     double_tap_cases();
     double_tap_late_cases();
+    double_tap_taken_cases();
     double_tap_order_cases();
     fingerflip_cases();
     body_flip_cases();

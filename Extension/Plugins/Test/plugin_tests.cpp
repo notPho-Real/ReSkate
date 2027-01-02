@@ -1353,6 +1353,12 @@ struct FakeGame final : Game {
         ++input_brace_calls;input_brace=request;
         return request.controls==(1u<<14)?"motion input is not captured":"";
     }
+    unsigned step_up_calls{};
+    dingosdk::control_program::StepUp step_up_request{};
+    std::string input_step_up(std::string_view,dingosdk::control_program::StepUp request) override {
+        ++step_up_calls;step_up_request=request;
+        return request.rise>.5f?"a low step and a level direction away from it are needed":"";
+    }
     unsigned input_air_turn_calls{};
     std::optional<dingosdk::control_program::AirTurn> input_air_turn_request;
     std::string input_air_turn(std::string_view,std::optional<dingosdk::control_program::AirTurn> request) override {
@@ -8107,6 +8113,41 @@ void wall_brace_api(Host& host,TestEnvironment& environment) {
     }
     check(environment.fake.input_brace_calls==3,"no wall brace without its permissions");
 }
+void step_up_api(Host& host,TestEnvironment& environment) {
+    const std::string request=R"(
+        local function request()
+            return {session="1",epoch="2",controls={15},valid_until=9007199254740991,point={-30.1,3.2,144.78},out={0,0,-1},rise=.11}
+        end
+    )";
+    host.apply({script("step_up",request+R"(
+        for _,change in {
+            function(d) d.session=nil end,function(d) d.epoch="0" end,function(d) d.valid_until=1.5 end,
+            function(d) d.point={1,2} end,function(d) d.point={0/0,0,1} end,function(d) d.out={2,0,0} end,
+            function(d) d.out=nil end,function(d) d.controls={} end,function(d) d.controls={16} end,
+            function(d) d.rise=nil end,function(d) d.rise=-.1 end,function(d) d.rise=0/0 end,
+        } do
+            local d=request();change(d);assert(not pcall(reskate.input.program_step_up,d))
+        end
+        assert(reskate.input.program_step_up(request())==true)
+        local d=request();d.rise=.8
+        local taken,why=reskate.input.program_step_up(d)
+        assert(not taken and why=="a low step and a level direction away from it are needed")
+        d=request();d.controls=nil
+        assert(reskate.input.program_step_up(d)==true)
+    )",R"("input.write","skater.control","input","skater.read")")});
+    running(host,"step_up",environment);
+    const auto& sent=environment.fake.step_up_request;
+    check(environment.fake.step_up_calls==3 && !sent.controls && sent.binding.session==1 && sent.binding.epoch==2 &&
+        sent.point[2]==144.78f && sent.out[2]==-1 && sent.rise==.11f,"a measured step arrives whole; a bad one never does");
+    for(const auto missing : {R"("skater.control","input","skater.read")",R"("input.write","input","skater.read")",
+            R"("input.write","skater.control","skater.read")",R"("input.write","skater.control","input")"}) {
+        host.apply({script("denied_step",request+R"(
+            assert(not pcall(reskate.input.program_step_up,request()))
+        )",missing)});
+        running(host,"denied_step",environment);
+    }
+    check(environment.fake.step_up_calls==3,"no step lift without its permissions");
+}
 void air_turn_api(Host& host,TestEnvironment& environment) {
     const std::string request=R"(
         local function request()
@@ -8274,6 +8315,7 @@ void plugins_request_owned_air_motion() {
     check(environment.fake.input_air_calls==3,"all six permissions precede motion submit, poll and cancellation");
     ground_motion_api(host,environment);
     wall_brace_api(host,environment);
+    step_up_api(host,environment);
     air_turn_api(host,environment);
     host.apply({script("landing_motion",R"(
         local function rollout()

@@ -1035,6 +1035,59 @@ int brace(lua_State* L) {
     lua_pushboolean(L,1);
     return 1;
 }
+// program_step_up{session, epoch, valid_until, point={x,y,z}, out={x,0,z}, rise, controls={15}}:
+// names a measured low step across the rolling rider's way for up to .6 s. The board is lifted over
+// it in time and keeps its level speed. While one of `controls` is down it is left alone.
+int step_up(lua_State* L) {
+    constexpr auto api="reskate.input.program_step_up";
+    auto& plugin=permitted(L,"input.write",api);
+    for(const auto permission:{"skater.control","input","skater.read"})need(L,plugin,permission,api);
+    luaL_checktype(L,1,LUA_TTABLE);
+    control_program::StepUp request;
+    request.binding.session=exact_field(L,1,"session",true);
+    request.binding.epoch=exact_field(L,1,"epoch",true);
+    lua_getfield(L,1,"controls");
+    if(!lua_isnil(L,-1)) {
+        const auto count=array_size(L,-1,1,4,"controls");
+        for(int i=1;i<=static_cast<int>(count);++i) {
+            lua_rawgeti(L,-1,i);luaL_checktype(L,-1,LUA_TNUMBER);
+            const auto value=lua_tonumber(L,-1);lua_pop(L,1);
+            if(!(value>=0 && value<=15) || value!=std::floor(value))luaL_error(L,"controls are buttons 0 to 15");
+            request.controls|=1u<<static_cast<unsigned>(value);
+        }
+    }
+    lua_pop(L,1);
+    const auto number=[&](const char* name) {
+        lua_getfield(L,1,name);luaL_checktype(L,-1,LUA_TNUMBER);
+        const auto value=lua_tonumber(L,-1);lua_pop(L,1);
+        return value;
+    };
+    const auto until=number("valid_until");
+    if(!std::isfinite(until) || until<=0 || until>9007199254740991.0 || until!=std::floor(until))
+        luaL_error(L,"valid_until must be an exact positive millisecond timestamp");
+    request.valid_until=static_cast<std::uint64_t>(until);
+    const auto rise=number("rise");
+    if(!std::isfinite(rise) || rise<=0 || rise>1)luaL_error(L,"rise is out of range");
+    request.rise=static_cast<float>(rise);
+    const auto place=[&](const char* name,std::array<float,3>& target,double most) {
+        lua_getfield(L,1,name);
+        array_size(L,-1,3,3,name);
+        for(int axis=0;axis<3;++axis) {
+            lua_rawgeti(L,-1,axis+1);luaL_checktype(L,-1,LUA_TNUMBER);
+            const auto value=lua_tonumber(L,-1);lua_pop(L,1);
+            if(!std::isfinite(value) || std::abs(value)>most)luaL_error(L,"%s is out of range",name);
+            target[static_cast<unsigned>(axis)]=static_cast<float>(value);
+        }
+        lua_pop(L,1);
+    };
+    place("point",request.point,100000);
+    place("out",request.out,1);
+    if(!ControlProgramApi::configure_allowed(plugin))return failed(L,"asked more than 20 times in a second");
+    const auto why=game_of(plugin).input_step_up(plugin.id(),request);
+    if(!why.empty())return failed(L,why);
+    lua_pushboolean(L,1);
+    return 1;
+}
 // program_air_turn{session, epoch, flight, valid_until, toward={x,0,z}, either}: turns the board
 // toward a level direction in this flight, with the game's own air steering. either=true lets the
 // tail point there if it is nearer. The player's own direction ends it, and so does nil.
@@ -1359,7 +1412,7 @@ int status(lua_State* L) {
 }
 }
 void install_control_program_api(Plugin&,lua_State* L) {
-    add_functions(L,"input",{{"program_prepare",prepare},{"program",configure},{"program_status",status},{"program_press",press},{"program_decide",decide},{"program_hold",hold},{"program_resistance",resistance},{"program_end_balance",end_balance},{"program_turn",support_turn},{"program_move",request_move},{"program_clearance",clearance},{"program_air_motion",air_motion},{"program_ground_motion",ground_motion},{"program_contact_motion",contact_motion},{"program_brace",brace},{"program_air_turn",air_turn},{"program_steps",steps}});
+    add_functions(L,"input",{{"program_prepare",prepare},{"program",configure},{"program_status",status},{"program_press",press},{"program_decide",decide},{"program_hold",hold},{"program_resistance",resistance},{"program_end_balance",end_balance},{"program_turn",support_turn},{"program_move",request_move},{"program_clearance",clearance},{"program_air_motion",air_motion},{"program_ground_motion",ground_motion},{"program_contact_motion",contact_motion},{"program_brace",brace},{"program_step_up",step_up},{"program_air_turn",air_turn},{"program_steps",steps}});
     // Lets a plugin tell this host's guided transfers from an older one's.
     lua_getfield(L,-1,"input");
     lua_setreadonly(L,-1,false);

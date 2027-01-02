@@ -77,6 +77,10 @@ void execute_resistance(std::uintptr_t core,std::uint64_t at,void(*writer)(std::
  check(at==100,"resistance dispatch keeps the original callback clock");
  writer(core);
 }
+#if defined(DINGOSDK_DEV_TOOLS)
+struct LateLaunch {std::string reason;unsigned sequence{},step{};float shift[3]{},speed[2]{},left{};};
+bool take_late_launch(LateLaunch&) {return false;}
+#endif
 void execute_air_motion(std::uintptr_t core,std::uint64_t at,void(*writer)(std::uintptr_t)) {
  check(at==100,"flight dispatch keeps the native callback clock");
  writer(core);
