@@ -12,18 +12,21 @@ constexpr std::int16_t aside=6000;
 // `turn` is the step of the crouch that the game answers with the other stance.
 // `late` is instead the steps after the flick, which is then lost as in the four
 // older recordings: the crouch ends and the board rolls on.
-struct Trial {unsigned held,offset,press,turn;std::uint32_t before,after;unsigned late{};};
+// `settle` is how many steps of crouch the game wants after the turn. AC495, off a
+// ramp at 9.7 m/s and riding fakie: the turn came 152 and 165 ms after the press and
+// the flick two steps later, and both jumps were lost. Five steps later it jumped.
+struct Trial {unsigned held,offset,press,turn;std::uint32_t before,after;unsigned late{},settle{};};
 struct Seen {bool hop{},pop{},wrong_side{};};
 inline Seen play(const cp::Definition& def,const Trial& t) {
     cp::cancel_all();fixture::reset_frame();
     skater_control::State native;Seen seen;
-    unsigned down=0,popped=0;std::int16_t stick=0,side=0;bool turned=false,flicked=false;unsigned since=0;
+    unsigned down=0,popped=0,fresh=0;std::int16_t stick=0,side=0;bool turned=false,flicked=false;unsigned since=0;
     const auto publish=[&](unsigned step,bool initial=false) {
-        if(stick<0)++down;
+        if(stick<0) {++down;if(turned)++fresh;}
         else {
             // Up out of the crouch is the Ollie. Only let go of, it is the hop.
-            const bool lost=t.late && !turned && stick>0;
-            if(lost)flicked=true;
+            const bool lost=(t.late && !turned && stick>0) || (turned && !t.late && down && fresh<t.settle);
+            if(lost)flicked=t.late!=0;
             else if(down && !popped) {popped=step;seen.pop=stick>0;seen.hop=!seen.pop;}
             down=0;
         }
@@ -81,6 +84,15 @@ inline void run() {
         }
         if(lost)std::cerr<<"stance turn "<<late<<" steps after a flick held "<<held<<": "<<lost<<" lost of "<<runs<<'\n';
         check(!lost,"a flick lost to a stance turn is given once more");
+    }
+    for(const std::uint32_t before:{0u,0x20u})for(const unsigned held:{40u,120u,200u,352u}) {
+        unsigned runs=0,lost=0,wrong=0;
+        for(const unsigned offset:{0u,2u,5u,7u})for(unsigned press=period*2+1;press<period*3+1;press+=3)for(unsigned turn=1;turn<=9;++turn) {
+            const auto seen=play(def,{held,offset,press,turn,before,before^0x20u,0,3});
+            ++runs;lost+=!seen.pop;wrong+=seen.wrong_side;
+        }
+        if(lost || wrong)std::cerr<<"stance turn from "<<before<<" before a flick held "<<held<<": "<<lost<<" lost, "<<wrong<<" mirrored wrongly of "<<runs<<'\n';
+        check(!lost && !wrong,"a flick waits for the crouch the game takes after a stance turn");
     }
     // A push that the program never sent still ends it.
     check(!play(def,{352,0,70,3,0,0x40}).pop && !play(def,{352,0,70,3,0,0x60}).pop,"a foreign push still ends the jump");

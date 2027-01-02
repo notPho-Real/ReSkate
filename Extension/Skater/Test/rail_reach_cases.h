@@ -412,7 +412,83 @@ inline void kerbs() {
     {const Kerb c{.planned=true};const auto r=kerb(c);want(r.times==1 && !r.looks,"the game's own plan comes first",c,r);}
     grind_target::test_target.reset();
 }
+// Two jumps past one street kerb as played on AC495, in steps of a thirtieth: where the board was
+// and how fast each step measured it. The launch swings it for the first quarter of a second.
+// The one pressed right at the takeoff is the lower jump, and the one that missed.
+struct Played {float x,z,vx,vz,height;};
+constexpr std::array missed{
+    Played{56.9855f,6.9267f,.218f,5.821f,.318f},Played{56.9965f,7.1387f,.279f,6.194f,.457f},
+    Played{57.1127f,7.4056f,3.171f,6.701f,.553f},Played{57.1634f,7.6852f,1.396f,6.981f,.631f},
+    Played{57.2086f,7.9620f,1.312f,6.996f,.689f},Played{57.2471f,8.2255f,1.299f,7.002f,0},
+    Played{57.2797f,8.4723f,1.284f,7.011f,0},Played{57.3198f,8.6987f,1.166f,6.720f,0},
+    Played{57.3573f,8.9271f,1.105f,6.787f,0},Played{57.3925f,9.1567f,1.050f,6.869f,0},
+    Played{57.4282f,9.3904f,1.112f,7.049f,0},Played{57.4652f,9.6256f,1.108f,7.049f,0},
+    Played{57.5024f,9.8563f,1.127f,6.917f,0},Played{57.5401f,10.0836f,1.159f,6.826f,0},
+    Played{57.5781f,10.3160f,1.154f,6.991f,0},Played{57.6101f,10.5435f,.967f,6.849f,0},
+    Played{57.6443f,10.7679f,1.030f,6.728f,0},Played{57.6865f,10.9933f,1.266f,6.718f,0},
+    Played{57.7351f,11.2220f,1.456f,6.815f,0}};
+constexpr std::array caught{
+    Played{56.9963f,6.9913f,.199f,5.790f,.322f},Played{57.0093f,7.2016f,.344f,6.134f,.469f},
+    Played{57.1090f,7.4647f,2.693f,6.708f,.578f},Played{57.1519f,7.7405f,1.179f,6.908f,.668f},
+    Played{57.1892f,8.0138f,1.105f,6.920f,.739f},Played{57.2194f,8.2741f,1.087f,6.927f,0},
+    Played{57.2389f,8.5184f,.992f,6.946f,0},Played{57.2609f,8.7446f,.628f,6.777f,0},
+    Played{57.2858f,8.9744f,.740f,6.874f,0},Played{57.3103f,9.2035f,.733f,6.867f,0},
+    Played{57.3353f,9.4316f,.739f,6.833f,0},Played{57.3650f,9.6638f,.928f,6.968f,0},
+    Played{57.3947f,9.8942f,.884f,6.905f,0}};
+struct Replayed {unsigned times{},steps{};float left{},end{},ahead{};std::string why;};
+inline Replayed replay(std::span<const Played> ride,float rising,float down,unsigned poll,unsigned offset,std::uint64_t press) {
+    Replayed result;submits=0;submitted={};
+    if(!setup(0,true))return result;
+    cp::cancel_all();
+    auto def=definition();
+    def.control_order={13,14,15,12,8,16,6,9,17,7};def.capture_buttons=0xf38f;def.capture_axes=12;
+    auto& rule=def.rules.front();rule.action=cp::Action::rail_align;
+    rule.pattern.steps[0].code=15;rule.cancel_controls=0x37030;
+    def.rail_entry=cp::RailEntryPolicy{15,0x37030,true,0,true,100};def.capture_triggers=3;def.observe_motion=true;
+    fixture::observed.sampled_at=100;fixture::motion_position={56.97f,.19f,6.73f};fixture::motion_velocity={.88f,0,5.9f};
+    check(cp::configure("reach",def,100).empty(),"replay fixture configures");
+    pad(0,100);fixture::step(110,30);pad(0,111);
+    constexpr std::uint64_t start=127;
+    take_off(start);grind_target::test_target->targeting=false;
+    const std::array<cp::RailEdge,2> edges{{{{57.15f,-.01f,2.f},{57.15f,-.01f,8.607f}},{{57.15f,-.01f,8.607f},{57.15f,-.01f,17.075f}}}};
+    unsigned place=0;
+    for(std::uint64_t at=start+2;place<ride.size() && !submits;++at) {
+        if((at-start)*3>=(place+1)*100) {
+            const auto& row=ride[place];
+            // The log has no height after the fifth step. From there he only falls.
+            const float t=(static_cast<float>(place)-4.f)/30.f;
+            const float height=row.height>0?row.height:ride[4].height+rising*t-4.9f*t*t;
+            fixture::motion_position={row.x,height,row.z};
+            fixture::motion_velocity={row.vx,rising-9.8f*t,row.vz};
+            // The physics history has him from the third step on.
+            fixture::motion_available=place>=2;
+            fixture::step(at,30);everyone(at,curve);
+            ++place;
+            if(submits){result.steps=place;result.left=down-static_cast<float>(place)/30.f;result.end=row.x+submitted[0]*result.left;result.ahead=submitted[2];}
+            if(const auto search=cp::rail_search(fixture::rider))cp::note_rail_edges(fixture::rider,search->id,edges);
+        }
+        if((at-start)%16==offset%16)if(const auto line=cp::rail_sight())cp::note_rail_sight(line->id,true);
+        if((at-start)%poll==offset%poll)pad(at-start>=press?y:std::uint16_t{},at);
+#if defined(DINGOSDK_DEV_TOOLS)
+        if(cp::LateLaunch row;cp::take_late_launch(row))result.why+=std::to_string(place)+' '+row.reason+"; ";
+#endif
+    }
+    fixture::motion_available=true;result.times=submits;
+    return result;
+}
+inline void played() {
+    for(const unsigned poll:{4u,8u,16u})for(unsigned offset=0;offset<poll;offset+=3) {
+        const auto low=replay(missed,1.57f,19.f/30.f,poll,offset,5),high=replay(caught,1.95f,24.f/30.f,poll,offset,35);
+        for(const auto* r:{&low,&high}) {
+            const bool good=r->times==1 && r->left>=(r==&low?.35f:.39f) && std::abs(r->end-57.15f)<.1f;
+            if(!good)std::cerr<<(r==&low?"low":"high")<<" jump poll "<<poll<<'+'<<offset<<": step "<<r->steps<<" left "<<r->left<<" ends "<<r->end<<' '<<r->why<<'\n';
+            check(good,"AC495, he is steered to the kerb while there is time");
+            check(r->ahead<7.1f,"and goes on no faster than he went");
+        }
+    }
+}
 inline void run() {
+    played();
     kerbs();
     for(const unsigned allowance:{0u,120u,250u})tap(allowance,After::nothing);
     for(const auto after:{After::another_button,After::trigger,After::caught,After::landed,After::next_flight})tap(250,after);

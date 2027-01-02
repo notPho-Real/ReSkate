@@ -245,6 +245,45 @@ void display_rotation(){
     }
     check(!dingosdk::skater_animation::display_turn(pose,&board,std::numeric_limits<float>::infinity()),"invalid display angle rejected");
 }
+void display_height(){
+    using namespace dingosdk::anim_studio;
+    static std::array<Joint,skeleton_joints> pose{};
+    pose[0].rotation=from_euler({15,33,8});pose[0].position={5,2,7};
+    pose[placement_joint].position={1,.5f,2};
+    pose[hips_joint].position={.2f,1,.3f};
+    pose[343].position={.3f,-.6f,.2f};
+    Joint board;board.position={.1f,-.2f,.3f};
+    static const auto original=pose;const auto original_board=board;
+    // AC495: a pose held from a landing rose off the rail as the game stood the skater up.
+    // His placement rises by some height and its board sinks as much: on the rail they cancel.
+    namespace drawn=dingosdk::skater_animation;
+    const auto foot=world(original,343).position;
+    const auto placed=[](const auto& body,const auto& held) {
+        const auto frame=world(body,placement_joint);
+        auto at=rotate(frame.rotation,{held.position[0]*frame.scale[0],held.position[1]*frame.scale[1],held.position[2]*frame.scale[2]});
+        for(unsigned i=0;i<3;++i)at[i]+=frame.position[i];
+        return at;
+    };
+    const auto deck=placed(original,original_board);
+    const auto up=rotate(world(original,placement_joint).rotation,{0,1,0});
+    for(float risen:{-.2f,0.f,.03f,.25f}){
+        pose=original;board=original_board;
+        for(unsigned i=0;i<3;++i)pose[0].position[i]+=up[i]*risen;
+        check(drawn::display_lift(pose,board,-risen),"display lift accepts finite owned pose");
+        const auto shoe=world(pose,343).position;
+        const auto shown=placed(pose,board);
+        for(unsigned i=0;i<3;++i)check(near(shoe[i],foot[i],.0001f) && near(shown[i],deck[i],.0001f),
+            "a held pose stays on the rail while the placement rises");
+    }
+    pose=original;board=original_board;
+    check(!drawn::display_lift(pose,board,.7f) && !drawn::display_lift(pose,board,std::numeric_limits<float>::quiet_NaN()) &&
+        pose[hips_joint].position==original[hips_joint].position && board.position==original_board.position,
+        "a board that is somewhere else lifts nothing");
+    Joint flat,tipped;flat.position={0,.3f,0};
+    tipped.rotation=from_euler({14,0,0});tipped.position={0,.3f+.19f*std::sin(14*3.14159265f/180),0};
+    check(near(drawn::board_height(flat),.3f,.0001f) && near(drawn::board_height(tipped),.3f,.001f),
+        "a board tipped over one truck stands as high as a flat one");
+}
 
 void animation(){
     using namespace dingosdk::anim_studio;const auto c=clips();
@@ -279,5 +318,5 @@ void animation(){
     const auto roundtrip=clip_from_bytes(clip_bytes(*c.entry_hold));check(roundtrip.times==c.entry_hold->times,"authored clip uses existing portable serialization");
 }
 }
-int main(){surface_tests();native_support_admission();input_and_continuity();sequence_boundaries();friction();cancellation();balance_continuity();display_rotation();animation();
+int main(){surface_tests();native_support_admission();input_and_continuity();sequence_boundaries();friction();cancellation();balance_continuity();display_rotation();display_height();animation();
     std::cout<<checks<<" custom flatland checks passed (simulated native observations/player; no gameplay acceptance)\n";}

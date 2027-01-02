@@ -1035,6 +1035,8 @@ public:
     virtual void end_contact_clip(std::string_view,std::uint64_t) {}
     virtual std::string step_controlled_clip(std::string_view /*plugin*/, std::uint64_t /*ticket*/,
             ClipRef, float /*seconds*/, float /*display_radians*/) { return unavailable; }
+    virtual std::string keep_clip_on_board(std::string_view /*plugin*/, std::uint64_t /*ticket*/,
+            float /*height*/) { return unavailable; }
     virtual std::optional<ControlledClipFrame> controlled_clip_frame(std::string_view /*plugin*/,
             std::uint64_t /*ticket*/) { return std::nullopt; }
     virtual void end_controlled_clip(std::string_view /*plugin*/, std::uint64_t /*ticket*/) {}

@@ -9,6 +9,7 @@ using Vector=step_up::Vector;
 using surface_ride_program_cases::pad;
 using surface_ride_program_cases::button_y;
 constexpr float dt=1.f/30,wheel=.21f,rest=.04f; // The wheels' reach and the root's height, AC453.
+constexpr float side=.12f; // And how near the board's middle comes to a face beside it, AC495.
 struct Ride {
     float speed{7},rise{.11f},away{1.5f},angle{}; // Angle from straight on, in degrees.
     unsigned contacts{0xc000},state{100},mode{1};
@@ -17,6 +18,8 @@ struct Ride {
     int refuse{-1};      // The writer refuses this one of its calls.
     int brake{-1};       // The game takes speed in this step.
     int pop{-1};         // He jumps in this step.
+    int turn{-1};        // He steers in this step,
+    float turned{};      // to this angle.
     bool refuse_all{};   // Or all of them.
     unsigned others{};   // Skaters the game moves with him: 1 before, 2 after, 3 both.
     unsigned lag{1};     // The game's move comes this long after the step was seen.
@@ -46,12 +49,13 @@ inline Seen ride(const Ride& r) {
     const float a=r.angle*3.14159265f/180;
     Vector p{20,3+rest,100-r.away},v{r.speed*std::sin(a),0,r.speed*std::cos(a)};
     std::uint64_t at=130;refuse_at=r.refuse;refuse_each=r.refuse_all;bool up_there=false,popped=false;
-    for(int n=0;n<80 && p[2]<101.2f;++n,at+=33) {
+    for(int n=0;n<300 && p[2]<101.2f;++n,at+=33) {
         const float floor=up_there?3+r.rise:3.f;
         const bool down=p[1]<=floor+rest+.0005f;
         f.state=down?r.state:p[2]<100?605u:200u;f.airborne=f.state==200;f.mode=down?r.mode:0;
         f.contacts=down?r.contacts:0;
         if(r.pop==n){v[1]=4.5f;popped=true;}
+        if(r.turn==n){const float b=r.turned*3.14159265f/180;v[0]=r.speed*std::sin(b);v[2]=r.speed*std::cos(b);}
         if(r.brake==n){v[0]*=.5f;v[2]*=.5f;}
         fixture::redirect_position=p;fixture::motion_position=p;fixture::motion_velocity=v;
         fixture::step(at,30);pad(r.buttons,at);
@@ -76,7 +80,10 @@ inline Seen ride(const Ride& r) {
         // The move itself, and what the wheels meet on it.
         const Vector from=p;
         for(unsigned k=0;k<3;++k)p[k]+=v[k]*dt;
-        for(const float reach:{wheel,-wheel}) {
+        // At an angle a corner comes first, and the far one is the last over the edge.
+        const float whole=std::max(step_up::level(v),.01f);
+        const float corner=(wheel*std::abs(v[2])+side*std::abs(v[0]))/whole;
+        for(const float reach:{corner,-corner}) {
             const float before=from[2]+reach-100,after=p[2]+reach-100;
             if(before>=0 || after<0)continue;
             const float part=before/(before-after);
@@ -85,7 +92,7 @@ inline Seen ride(const Ride& r) {
             }
         }
         // His back wheels decide which ground he stands on.
-        up_there=p[2]-wheel>=100;
+        up_there=p[2]-corner>=100;
         const float stands=(up_there?3+r.rise:3)+rest;
         if(p[1]<stands || (p[1]<stands+.002f && v[1]<=0)){p[1]=stands;v[1]=0;}
         seen.highest=std::max(seen.highest,p[1]-rest-3);
@@ -118,7 +125,7 @@ inline void speeds_and_heights() {
         for(const float rise:{.03f,.07f,.11f,.15f,.20f})
             for(const float angle:{0.f,20.f,45.f,65.f}) {
                 // Under 1 m/s straight at the face the step stays the game's.
-                if(speed*std::cos(angle*3.14159265f/180)<step_up::slowest)continue;
+                if(speed*std::cos(angle*3.14159265f/180)<1.f)continue;
                 for(int i=0;i<7;++i) {
                     Ride r;r.speed=speed;r.rise=rise;r.angle=angle;r.away=1.9f+.06f*static_cast<float>(i);
                     const auto s=ride(r);
@@ -127,6 +134,31 @@ inline void speeds_and_heights() {
                 }
             }
 }
+// Almost along it. On the Deck he slid along the kerb at 8 to 10 degrees and never came onto the
+// sidewalk (AC495, 11 of 11). `angle` is from straight on, so 80 is 10 degrees from the kerb's line.
+inline void almost_along() {
+    for(const float speed:{5.f,7.f,9.f,12.f})for(const float rise:{.03f,.11f,.14f,.20f})
+        for(const float angle:{70.f,76.f,80.f,82.3f,84.f}) {
+            const float pace=speed*std::cos(angle*3.14159265f/180);
+            if(pace<step_up::nearing)continue;
+            for(int i=0;i<7;++i) {
+                Ride r;r.speed=speed;r.rise=rise;r.angle=angle;r.away=.35f+pace*(.1f+.005f*static_cast<float>(i));
+                const auto s=ride(r);
+                if(!clean(r,s)){tell(r,s);check(false,"a low step met almost along it");return;}
+                check(s.highest<rise+.06f,"without a jump there too");
+            }
+        }
+    Ride brush;brush.away=.3f;
+    for(const float angle:{87.f,90.f,93.f}){brush.angle=angle;check(!ride(brush).writes,"who brushes along it stays on the road");}
+    // He turns away in the middle of the lift: it ends, and he is not carried over.
+    Ride leave;leave.angle=80;leave.away=.5f;leave.turn=7;leave.turned=100;
+    const auto s=ride(leave);check(s.writes && s.writes<9 && !s.crossed,"and who turns away is let down again");
+    Ride grind;grind.angle=80;grind.away=.5f;grind.buttons=button_y;
+    check(!ride(grind).writes,"with the grind button down it is his to grind");
+    Ride crouch;crouch.angle=80;crouch.away=.5f;crouch.state=103;crouch.mode=0;
+    check(!ride(crouch).writes,"and a jump held beside it is for that grind");
+    crouch.angle=70;check(clean(crouch,ride(crouch)),"but not where he comes at it");
+}
 inline void riders() {
     Ride manual;manual.contacts=0x4000;check(clean(manual,ride(manual)),"a Manual goes on across it");
     manual.contacts=0x8000;check(clean(manual,ride(manual)),"and so does a Nose Manual");
@@ -134,7 +166,7 @@ inline void riders() {
     Ride grind;grind.buttons=button_y;
     auto s=ride(grind);check(s.hit && !s.writes,"with the grind button down the step is his to grind");
     Ride slow;slow.speed=.7f;slow.away=.6f;s=ride(slow);check(!s.writes,"a walk's pace is left alone");
-    Ride along;along.angle=80;s=ride(along);check(!s.writes,"and so is a ride along the step");
+    Ride along;along.angle=88;s=ride(along);check(!s.writes,"and so is a ride along the step");
     Ride late;late.away=.35f;s=ride(late);check(!s.writes,"a step met too late is the game's");
 }
 // What may go wrong on the way.
@@ -216,7 +248,7 @@ inline void refused() {
     check(!air_writer_calls,"nothing is lifted once the program is gone");
 }
 inline void run() {
-    kerb();speeds_and_heights();riders();trouble();as_in_the_game();told();refused();
+    kerb();speeds_and_heights();almost_along();riders();trouble();as_in_the_game();told();refused();
     fixture::redirect_pose=false;refuse_at=-1;surface_ride_program_cases::restore();
 }
 }

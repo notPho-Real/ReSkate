@@ -13,6 +13,7 @@ struct Plan {
     bool allowed{true};
     double controlled_until{},started{};
     float display_radians{},from{};
+    std::optional<float> board_height;
     std::optional<float> held;
     std::uint64_t serial{},hold_deadline{},hold_released_at{};
 } plan_draft;

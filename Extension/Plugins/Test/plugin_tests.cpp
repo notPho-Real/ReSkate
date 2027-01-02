@@ -1246,6 +1246,11 @@ struct FakeGame final : Game {
         calls.push_back(std::format("clip step {} {:.2f} {:.2f}", plugin, seconds, turn));
         return {};
     }
+    std::string keep_clip_on_board(std::string_view plugin, std::uint64_t ticket, float height) override {
+        if (!ticket || ticket != leased_clip_ticket || plugin != leased_clip_owner) return "not owned";
+        calls.push_back(std::format("clip on board {} {:.2f}", plugin, height));
+        return {};
+    }
     std::optional<ControlledClipFrame> controlled_clip_frame(std::string_view plugin, std::uint64_t ticket) override {
         if (!ticket || ticket != leased_clip_ticket || plugin != leased_clip_owner) return std::nullopt;
         return leased_clip_frame;
@@ -8237,7 +8242,7 @@ void plugins_request_owned_air_motion() {
     {
         const auto calls=environment.fake.input_air_calls;
         host.apply({script("guided_motion",request+R"(
-            assert(reskate.input.guided_transfers==true) assert(reskate.input.guided_window_ms==400) assert(reskate.input.guided_wait_ms==1500) assert(reskate.input.guided_early_ms==250) assert(reskate.input.guided_foot_ms==500) assert(reskate.input.guided_under_flip==true) assert(reskate.input.guided_held==true) assert(math.abs(reskate.input.guided_shift-1.3)<.001)
+            assert(reskate.input.guided_transfers==true) assert(reskate.input.guided_window_ms==400) assert(reskate.input.guided_wait_ms==1500) assert(reskate.input.guided_early_ms==250) assert(reskate.input.guided_foot_ms==500) assert(reskate.input.guided_under_flip==true) assert(reskate.input.guided_held==true) assert(reskate.input.turn_after_hop==true) assert(math.abs(reskate.input.guided_shift-1.3)<.001)
             local d=request();d.guide={lever=.7,gap=.12,settle=.12,rate=6.5}
             assert(reskate.input.program_air_motion(d).status=="pending")
         )",permissions)});
@@ -11690,10 +11695,16 @@ void plugins_borrow_controlled_animation() {
     // The shortened phase must retain two actual samples; trim does not resample.
     clip.times = {0, 0.25f, 0.5f};
     clip.frames.resize(clip.times.size() * clip.joints);
+    const auto boardless = dingosdk::anim_studio::clip_bytes(clip);
+    clip.board.resize(clip.times.size());
+    for (auto& board : clip.board) board.position = {0, .25f, 0};
     const auto bytes = dingosdk::anim_studio::clip_bytes(clip);
     const std::string main = R"(
         local a=reskate.animation
         local token=assert(a.begin_controlled("clip.fas", {blend=.1, at=.2}))
+        assert(a.keep_on_board(token,"clip.fas"))
+        assert(not a.keep_on_board("9007199254740992","clip.fas"), "another ticket's board")
+        assert(not a.keep_on_board(token,"bare.fas"), "a pose without a board")
         assert(token=="9007199254740993", "ticket never rounds through a Lua number")
         assert(not a.begin_controlled("clip.fas"), "cannot replace occupied playback")
         local initial=a.controlled_frame(token)
@@ -11734,17 +11745,20 @@ void plugins_borrow_controlled_animation() {
         reskate.log("borrowed")
     )";
     const auto permitted = package("clocked", {{manifest_file, manifest(R"("console", "skater.animation")")},
-        {"plugin/main.lua", main}, {"clip.fas", std::string(bytes.begin(), bytes.end())}});
+        {"plugin/main.lua", main}, {"clip.fas", std::string(bytes.begin(), bytes.end())},
+        {"bare.fas", std::string(boardless.begin(), boardless.end())}});
     host.apply({permitted});
     ticks(host, environment, 1);
     running(host, "clocked", environment);
     check(environment.logged("[clocked] borrowed"), "controlled clip validation\n" + environment.all());
     check(environment.fake.called("clip begin clocked 0.10 0.20 false") &&
+        environment.fake.called("clip on board clocked 0.25") &&
         environment.fake.called("clip step clocked 0.30 0.50"), "controlled arguments reach the game");
     // Another permitted plugin may know a ticket without owning its player.
     const auto other = package("other", {{manifest_file, manifest(R"("skater.animation")")}, {"plugin/main.lua", R"(
         assert(reskate.animation.controlled_frame("9007199254740993")==nil)
         assert(not reskate.animation.step_controlled("9007199254740993","clip.fas",0))
+        assert(not reskate.animation.keep_on_board("9007199254740993","clip.fas"))
         reskate.animation.end_controlled("9007199254740993")
         reskate.log("foreign denied")
     )"}, {"clip.fas", std::string(bytes.begin(), bytes.end())}});
@@ -11762,7 +11776,7 @@ void plugins_borrow_controlled_animation() {
     host.apply({});
     check(!environment.fake.leased_clip_ticket, "unload releases the plugin's lease");
     host.apply({script("denied", R"(
-        for _,name in {"begin_controlled","step_controlled","controlled_frame","end_controlled"} do
+        for _,name in {"begin_controlled","step_controlled","keep_on_board","controlled_frame","end_controlled"} do
             local ok,why=pcall(reskate.animation[name])
             assert(not ok and why:find("skater.animation"), name.." permission first")
         end

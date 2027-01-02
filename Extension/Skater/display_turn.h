@@ -36,4 +36,27 @@ inline bool display_turn(std::span<anim_studio::Joint> pose, anim_studio::Joint*
     }
     return true;
 }
+// How high the board rides in its placement, at the truck that hangs lowest. A board
+// tipped over one truck and the same board laid flat on both read alike.
+inline float board_height(const anim_studio::Joint& board) noexcept {
+    constexpr float truck = .19f; // metres from the deck's middle
+    return board.position[1]-truck*std::abs(anim_studio::rotate(board.rotation, {0,0,1})[1]);
+}
+// Lift the displayed body and its board together, in the placement's own frame. The
+// game stands the skater up after a landing and his placement rises with his hips,
+// while the board stays on the rail. A pose held from the landing rose with it.
+inline bool display_lift(std::span<anim_studio::Joint> pose, anim_studio::Joint& board, float metres) noexcept {
+    using namespace anim_studio;
+    if (pose.size() != skeleton_joints || !std::isfinite(metres) || std::abs(metres) > .6f) return false;
+    const auto placement = world(pose, placement_joint);
+    const auto hip_parent = world(pose, static_cast<std::uint16_t>(parent(hips_joint)));
+    if (!finite(placement) || !finite(hip_parent) || !finite(board)) return false;
+    const float scale = (placement.scale[0] + placement.scale[1] + placement.scale[2]) / 3;
+    const float parent_scale = (hip_parent.scale[0] + hip_parent.scale[1] + hip_parent.scale[2]) / 3;
+    if (scale < .001f || parent_scale < .001f) return false;
+    const auto moved = rotate(conjugate(hip_parent.rotation), rotate(placement.rotation, {0,metres*scale,0}));
+    for (unsigned i=0;i<3;++i) pose[hips_joint].position[i] += moved[i]/parent_scale;
+    board.position[1] += metres;
+    return true;
+}
 }

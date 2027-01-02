@@ -1977,6 +1977,14 @@ struct TurnFlick {
     WaitingPress manual{};
     bool asked{}; // In the air, for the landing.
 } turn_flick;
+// A Revert taken at a landing, and a bump throws the board up before the game has begun
+// to turn it. AC491: RT was in time, and there was no Revert. The same press turns him
+// when the wheels are back, also after a second hop, for 0.7 s from the press.
+struct KnockedTurn {
+    static constexpr std::uint64_t limit_ms=700;
+    SupportTurnRequest request{};
+    std::uint64_t at{},owner_generation{},episode{},step{};
+} knocked_turn;
 std::uint64_t waiting_cursor{},accepted_press{};
 // The last published step when an unmatched press was read. It becomes the
 // origin of that press once a later read matches the same rider and flight.
@@ -2126,6 +2134,11 @@ void follow_stance(const skater_control::Frame& value) noexcept {
             launch_frame=value;launch_release_sent=gesture_setup_delivered=false;crouch_taken={};
             if(pending_decision.active)pending_decision.release_delivered=false;
             progress.gesture.phase=GestureDelivery::Phase::releasing;
+        } else {
+            // The game starts its crouch over for the new stance. A flick two steps
+            // after the turn was lost twice (AC495), so it waits as for a new crouch.
+            // The time already crouched still counts towards a full Ollie.
+            crouch_taken.steps=0;
         }
         return;
     }
@@ -2792,7 +2805,7 @@ struct DoubleTap {
 bool pressed_for_jump(const Event& event) noexcept;
 void clear_locked(const char* why="native input was released") noexcept {
     cancel_move(physical_at);native_moves::tick(0,false);double_tap={};refused_move={};
-    steer_until=pull_until=rest_until=lip_until=0;air_turn={};air_turn_side=0;waiting_presses={};turn_flick={};waiting_cursor=accepted_press=0;launch_flip={};asked_flip={};launch_dropped={};own_air_height={};late_origins={};pushed_jump={};
+    steer_until=pull_until=rest_until=lip_until=0;air_turn={};air_turn_side=0;waiting_presses={};turn_flick={};knocked_turn={};waiting_cursor=accepted_press=0;launch_flip={};asked_flip={};launch_dropped={};own_air_height={};late_origins={};pushed_jump={};
     entry_intent.reset();
     if(turn_wait.parent)note_turn("released",physical_at);
 #if defined(DINGOSDK_DEV_TOOLS)
@@ -4378,6 +4391,10 @@ std::optional<Fall> measured_fall(const skater_control::Frame& f) noexcept {
     for(std::size_t i=0;i<3;++i)
         fall.velocity[i]=(last.motion.board_position[i]-first.motion.board_position[i])/seconds;
     fall.velocity[1]-=fall.gravity*seconds*.5f;
+    // The launch throws the board ahead for its first steps, up to 1 m/s more than he goes
+    // (AC495). The last step has his speed by then, and the way made still has his direction.
+    const float made=std::hypot(fall.velocity[0],fall.velocity[2]),now=std::hypot(last.motion.velocity[0],last.motion.velocity[2]);
+    if(made>now && now>made*.8f)for(const unsigned i:{0u,2u})fall.velocity[i]*=now/made;
     return std::all_of(fall.velocity.begin(),fall.velocity.end(),[](float v){return std::isfinite(v) && std::abs(v)<60;})?
         std::optional(fall):std::nullopt;
 }
@@ -4487,8 +4504,11 @@ void reach_rail(const control_observer::ControlFrames& seen,std::uint64_t now) n
         note_late_launch("reach: too late for the way left",intent.sequence,f.physics_step,steer.seconds,0,0,&way->shift);return;
     }
     // A rail he can still get to on the way down waits for it, as the held back plan does.
-    if(fall->velocity[1]>=0 && reachable((way->seconds-fall->velocity[1]/fall->gravity)*.85f))return;
-    if(std::hypot(row.motion.velocity[0]-fall->velocity[0],row.motion.velocity[2]-fall->velocity[2])>RailReach::settled) {
+    // Not when it would be close: waiting for it cost one of seven on AC495, by 0.05 s.
+    if(fall->velocity[1]>=0 && reachable((way->seconds-fall->velocity[1]/fall->gravity)*.7f))return;
+    // Only a swing towards the rail or away from it says he may land elsewhere.
+    if(std::abs((row.motion.velocity[0]-fall->velocity[0])*way->shift[0]+
+                (row.motion.velocity[2]-fall->velocity[2])*way->shift[2])>RailReach::settled*beside) {
         note_late_launch("reach: the launch still swings him",intent.sequence,f.physics_step,way->seconds,0,0,&way->shift);return;
     }
     // One look from him to the spot, again for another spot or after a while.
@@ -4675,7 +4695,7 @@ bool lift_over_step(std::uintptr_t core,std::uint64_t now,AirMotionWriter writer
     const bool held=!known || (captured.pad.buttons&lift.request.controls) || rail_input.active || grab_input.active ||
         (gesture_owns_motion() && !crouched);
     const auto before=lift;
-    const auto plan=step_up::plan(lift,rows.back(),held,now);
+    const auto plan=step_up::plan(lift,rows.back(),held,gesture_owns_motion() || current.state==103,now);
     if(!plan) {
         if(!lift.active)step_lifting=false;
         if(!lift.request.valid_until)done(lift.why);
@@ -5661,6 +5681,9 @@ std::string support_turn(std::string_view owner,SupportTurnRequest request,std::
     *balance=next;
     support_turn_sequence=request.sequence;support_turn_control=request.control;
     support_turn_until=now+definition.support_turn->waiting_ms;
+    // Only a landing's Revert. A turn on the flat ends at the edge, where a held RT looks for a ramp.
+    knocked_turn=reserved?KnockedTurn{request,original.press.at,current.owner_generation,current.airborne_episode,
+        current.physics_step}:KnockedTurn{};
     if(turn_wait.parent==request.sequence)deliver_turn_wait(current,now,false);
     else if(turn_wait.parent)note_turn("different_turn",now);
     push_until=0;push_delivered=false;++progress.requests;
@@ -7335,6 +7358,9 @@ void act(const Poll& poll,const Attempt& attempt) noexcept {
             balance->switch_after_pivot(current,target,first_throw->at,original->at,now);
         if(change || balance->request(current,target,original->at,terminal,now,match.footprint.events[0])) {
             accepted_press=terminal;
+            // Flicked in a hop that interrupts a Revert. It comes after that turn.
+            if(knocked_turn.request.sequence && !balance->support_turn_active() && first_throw)
+                turn_flick={{*original,*first_throw,current.airborne_episode,current.owner_generation,0},true};
             cancel_repeat();push_until=0;push_delivered=false;balance_until=now+input::PadOutputs::lifetime_ms;
             balance_entry_direction=captured.controls.direction;++progress.requests;
         }
@@ -7610,7 +7636,7 @@ void remember_presses(const Poll& poll) noexcept {
         // A Manual only counts when it is the last thing done before landing.
         auto& manual=waiting_presses[WaitingPress::manual];
         if(kind!=WaitingPress::jump)manual={};
-        turn_flick={};
+        turn_flick={};knocked_turn={};
         if(kind!=WaitingPress::jump && pressed_under_jump(event)) {waiting_presses[kind]={};continue;}
         const bool leaving=!f.airborne && (jump_under_way() ||
             (live.valid && !event.origin.valid && (live.state==200 || live.state==201)));
@@ -7799,6 +7825,52 @@ void answer_turn_flick(const Poll& poll) noexcept {
     act(poll,{match,false,false,false,false,&again});
     flick.asked=balance->busy();
 }
+void answer_knocked_turn(const Poll& poll) noexcept {
+    auto& knocked=knocked_turn;
+    const auto& request=knocked.request;
+    if(!request.sequence)return;
+    const auto& current=poll.observed.action;
+    const auto now=poll.now;
+    const bool turning=balance && balance->support_turn_active();
+    if(turning && current.state!=101) {knocked.step=current.physics_step;return;} // Not begun yet.
+    const auto& press=presses.get(request.control).press;
+    const bool hopped=current.airborne_episode>knocked.episode;
+    if(!balance || turning || now<knocked.at || now-knocked.at>KnockedTurn::limit_ms || current.rail_family ||
+       current.owner_generation!=knocked.owner_generation || press.sequence!=request.sequence || reserved_turn.sequence ||
+       (current.state!=100 && current.state!=103 && current.state!=200 && current.state!=201) ||
+       guided_flight(current) || balance->established() || balance_conflict() ||
+       // It ended on the ground, so something else ended it. A read can be one step late.
+       (!hopped && !current.airborne && current.physics_step>knocked.step+1)) {
+        knocked={};return;
+    }
+    if(!hopped || current.airborne || current.state!=100 || current.mode!=1 || current.contacts!=0xc000u)return;
+    if(gesture_playback.busy() || pending_decision.active || repeat_input.live || grab_input.active || rail_input.active ||
+       pending_balance.match || !actor::permits_gesture(session,rider)) {knocked={};return;}
+    // A Manual flicked in the hop comes after the Revert, as one flicked during it does.
+    auto& flick=turn_flick;
+    const bool flicked=balance->busy();
+    if(flicked) {
+        if(!flick.manual.press.sequence || flick.manual.press.sequence!=balance->receipt(now).input_sequence ||
+           flick.manual.first.sequence<=request.sequence) {knocked={};return;}
+        balance->stop();balance_until=0;
+    }
+    if(!balance->start_support_turn(current,request.side,request.sequence,knocked.at,now)) {
+        knocked={};
+    } else {
+        support_turn_sequence=request.sequence;support_turn_control=request.control;
+        support_turn_until=now+program->definition.support_turn->waiting_ms;
+        knocked.step=current.physics_step;knocked.episode=current.airborne_episode;
+        push_until=0;push_delivered=false;
+    }
+    if(!flicked)return;
+    auto again=flick.manual.press,first=flick.manual.first;
+    again.origin=current;again.owners=first.owners=0;again.balance_episode=0;again.retired_pop=-1;
+    const std::array both{first,again};
+    const auto match=program->rules.recognize(both,again.at,
+        [&](std::uint64_t)->std::optional<std::uint32_t>{return press_tags(again,current);},[](const Event& edge){return edge.projection;});
+    flick.asked=false;flick.manual.flight=current.airborne_episode;
+    if(match && balance_action(program->definition.rules[match.rule].action))act(poll,{match,false,false,false,false,&again});
+}
 void retry_presses(const Poll& poll) noexcept {
     if(!program->definition.press_wait)return;
     const auto& current=poll.observed.action;
@@ -7819,6 +7891,7 @@ void retry_presses(const Poll& poll) noexcept {
     };
     settle();
     if(!current.valid)return;
+    answer_knocked_turn(poll);
     answer_turn_flick(poll);
     for(unsigned kind=0;kind<WaitingPress::kinds;++kind)
         if(!still_waiting(static_cast<WaitingPress::Kind>(kind),waiting_presses[kind],current,poll.now))waiting_presses[kind]={};

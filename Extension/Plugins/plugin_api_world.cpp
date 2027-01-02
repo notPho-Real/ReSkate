@@ -4,6 +4,7 @@
 #include "plugin_session_feed.h"
 #include "Extension/AnimationStudio/motion_authoring.h"
 #include "Extension/AnimationStudio/board_geometry.h"
+#include "Extension/Skater/display_turn.h"
 #include "Extension/Multiplayer/Remote/cosmetics.h"
 #include "Extension/Multiplayer/Remote/stand_ins.h"
 #include "Engine/Game/Build/addresses.h"
@@ -1370,6 +1371,18 @@ struct WorldApi {
             return result(L, "more than 240 controlled clip steps in a second");
         return result(L, game_of(plugin).step_controlled_clip(plugin.id(), ticket, std::move(clip),
             static_cast<float>(seconds), static_cast<float>(turn)));
+    }
+    // keep_on_board(ticket, clip): the drawn body and board keep the height of the game's own
+    // board. clip is the live pose the controlled one was made from.
+    static int animation_keep_on_board(lua_State* L) {
+        auto& plugin = animating(L, "reskate.animation.keep_on_board");
+        const auto ticket = controlled_clip_ticket(L, 1);
+        const auto clip = clip_at(L, plugin, 2);
+        anim_studio::Joint board;
+        if (!clip->sample_board(0, board)) return failed(L, "the clip has no board track");
+        if (!within(plugin.services_.now_ms(), plugin.control_second_, plugin.controls_, Plugin::control_budget))
+            return failed(L, "asked more than 20 times in a second");
+        return result(L, game_of(plugin).keep_clip_on_board(plugin.id(), ticket, skater_animation::board_height(board)));
     }
     static int animation_controlled_frame(lua_State* L) {
         auto& plugin = animating(L, "reskate.animation.controlled_frame");
@@ -4663,7 +4676,7 @@ void WorldApi::install(Plugin& plugin, lua_State* L) {
                                    {"seek", animation_seek}, {"pause", animation_pause}, {"time", animation_time}, {"info", animation_info},
                                    {"sample", animation_sample}, {"solve", animation_solve}, {"board_shape", animation_board_shape}, {"bake", animation_bake}, {"joints", animation_joints}, {"trim", animation_trim}, {"edit", animation_edit},
                                    {"join", animation_join}, {"snapshot", animation_snapshot}, {"prepare_controlled", animation_prepare_controlled}, {"begin_controlled", animation_begin_controlled},
-                                   {"step_controlled", animation_step_controlled}, {"controlled_frame", animation_controlled_frame},
+                                   {"step_controlled", animation_step_controlled}, {"keep_on_board", animation_keep_on_board}, {"controlled_frame", animation_controlled_frame},
                                    {"end_controlled", animation_end_controlled},
                                    {"begin_contact", animation_begin_contact}, {"end_contact", animation_end_contact},
                                    {"save", animation_save}, {"game_clips", animation_game_clips},

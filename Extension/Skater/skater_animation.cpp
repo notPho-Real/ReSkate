@@ -213,6 +213,7 @@ struct Plan {
     double started{};
     double controlled_until{};
     float display_radians{};
+    std::optional<float> board_height; // keep_on_board(), with the controlled clip
     float from{};               // the clip's seconds at `started`
     std::optional<float> held;  // paused at these seconds of the clip
     std::uint64_t serial{};
@@ -604,6 +605,21 @@ void record_frame(Live& l, double at, const std::optional<bool>& air) {
     if (!up && l.was_air && l.taking.takeoff >= 0 && l.taking.landing < 0) l.taking.landing = t;
     l.was_air = up;
     if (at >= l.record_until || l.taking.times.size() >= 900) finish_recording(l);
+}
+
+// The game's own board in this placement. The board's buffer still holds what the last
+// draw put there, and what was under it is kept beside it.
+std::optional<float> native_board_height(const Live& l, const Joint& placement) {
+    if (!l.board_ok) return std::nullopt;
+    auto deck = l.board;
+    {
+        std::lock_guard lock(board_seed_mutex);
+        const auto& drawn = board_seed_underlay;
+        if (drawn.buffer && std::memcmp(&deck[1], &drawn.written[1], sizeof(NativeBone) * (board_bones - 1)) == 0) deck = drawn.before;
+    }
+    const auto board = relative(placement, compose(board_parent(deck), joint_of(deck[board_mount_joint])));
+    if (!finite(board)) return std::nullopt;
+    return board_height(board);
 }
 
 // The clip sampled at `seconds` (l.custom, its board `board`) moved onto the floor where the skater stands
@@ -1014,12 +1030,16 @@ void on_animation(std::uintptr_t component) noexcept {
                 place_on_floor(l, *clip, t, placement, has_board ? &rel : nullptr, air && *air);
             if (snap->play && clip == snap->play->clip.get() && snap->display_radians != 0)
                 (void)display_turn(l.custom, has_board ? &rel : nullptr, snap->display_radians);
+            bool lifted = false;
+            if (has_board && snap->play && clip == snap->play->clip.get() && snap->board_height)
+                if (const auto height = native_board_height(l, placement))
+                    lifted = display_lift(l.custom, rel, *height - *snap->board_height);
             if (has_board) {
                 board_target = compose(placement, rel);
                 board_weight = weight;
             }
             blend_body_pose(l.pose, l.custom, *clip, weight,
-                snap->play && clip == snap->play->clip.get() && snap->display_radians != 0);
+                snap->play && clip == snap->play->clip.get() && (snap->display_radians != 0 || lifted));
             first = 2;
             last = layout.count;
         }
@@ -1734,6 +1754,7 @@ void play(std::optional<Play> clip) {
     plan_draft.hold_deadline=plan_draft.hold_released_at=0;
     plan_draft.controlled_until = 0;
     plan_draft.display_radians = 0;
+    plan_draft.board_height.reset();
     plan_draft.play = std::move(clip);
     plan_draft.started = now_seconds();
     plan_draft.from = plan_draft.play ? plan_draft.play->at : 0;
@@ -1771,6 +1792,7 @@ std::uint64_t try_hold(Play clip,std::uint64_t deadline) {
     controlled_ticket.store(0,std::memory_order_release);
     plan_draft.controlled_until=0;
     plan_draft.display_radians=0;
+    plan_draft.board_height.reset();
     clip.paused=true;borrowed_play=0;plan_draft.play=std::move(clip);
     plan_draft.started=now_seconds();plan_draft.from=plan_draft.play->at;
     plan_draft.held=plan_draft.from;plan_draft.serial=++serial;
@@ -1825,6 +1847,12 @@ bool seek_owned(std::uint64_t ticket, float seconds, float display_radians) {
     plan_draft.display_radians = std::remainder(display_radians, 6.283185307179586f);
     plan_draft.controlled_until = now_seconds() + .15;
     controlled_until.store(plan_draft.controlled_until,std::memory_order_release);
+    publish();
+    return true;
+}
+bool keep_on_board(std::uint64_t ticket, float height) {
+    if (!std::isfinite(height) || std::abs(height) > 4 || !controlled_play_current(ticket) || !owns_play(ticket)) return false;
+    plan_draft.board_height = height;
     publish();
     return true;
 }
@@ -1906,6 +1934,7 @@ void seek(float seconds) {
     controlled_ticket.store(0,std::memory_order_release);
     plan_draft.controlled_until = 0;
     plan_draft.display_radians = 0;
+    plan_draft.board_height.reset();
     const float t = std::clamp(seconds, 0.0f, plan_draft.play->clip->duration());
     if (plan_draft.held) plan_draft.held = t;
     else {
@@ -1923,6 +1952,7 @@ void pause(bool paused) {
     controlled_ticket.store(0,std::memory_order_release);
     plan_draft.controlled_until = 0;
     plan_draft.display_radians = 0;
+    plan_draft.board_height.reset();
     if (paused == plan_draft.held.has_value()) {
         publish();
         return;

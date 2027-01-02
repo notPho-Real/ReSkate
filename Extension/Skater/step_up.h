@@ -18,12 +18,18 @@
 namespace dingosdk::step_up {
 using Vector=std::array<float,3>;
 inline constexpr std::uint64_t longest_arm_ms=600;  // The caller measures the step again.
-inline constexpr std::uint64_t longest_lift_ms=900; // At the slowest speed below.
+inline constexpr std::uint64_t longest_lift_ms=1300; // At the slowest speeds below.
 inline constexpr float lowest=.015f,highest=.21f;   // Metres. Higher is a ledge.
-inline constexpr float slowest=1.f;                 // m/s straight at the face.
-inline constexpr float shallow=.25f;                // And this part of the whole speed.
+inline constexpr float slowest=1.f;                 // m/s over the ground.
+inline constexpr float nearing=.5f;                 // Of it straight at the face.
+inline constexpr float shallow=.085f;               // And this part of the whole speed, 5 degrees.
+inline constexpr float glancing=.25f;               // Below this part he rides beside it, 14 degrees.
 inline constexpr float front=.42f;                  // The board's middle to its nose.
 inline constexpr float wheels=.24f;                 // And to the front of its front wheels (AC453: .21).
+// Almost along the step its side comes first. AC495: on a slide along a kerb, 11 of 11 rides, the
+// board's middle stayed .12 m from the face.
+inline constexpr float side=.12f;
+inline constexpr float spare=.03f;                  // Room between the lifted side and the face.
 inline constexpr float clear=.02f;                  // Above the top while it passes the edge.
 inline constexpr float fastest=4.5f;                // m/s up. A lift that needs more comes too late.
 inline constexpr float popped=1.5f;                 // m/s up beyond ours: somebody jumped.
@@ -63,8 +69,8 @@ struct Plan {
     bool last{};       // The lift ends with this write.
 };
 // The velocity for the coming step, or nothing. `held`: a button that means something else here,
-// a grind for one, is down.
-inline std::optional<Plan> plan(State& s,const control_program::PhysicsStep& row,bool held,std::uint64_t now) noexcept {
+// a grind for one, is down. `crouched`: a jump is held.
+inline std::optional<Plan> plan(State& s,const control_program::PhysicsStep& row,bool held,bool crouched,std::uint64_t now) noexcept {
     const auto& f=row.frame;const auto& m=row.motion;
     const auto stop=[&](const char* why) noexcept -> std::optional<Plan> {s.why=why;s.drop();return std::nullopt;};
     const auto wait=[&](const char* why) noexcept -> std::optional<Plan> {s.why=why;return std::nullopt;};
@@ -75,6 +81,12 @@ inline std::optional<Plan> plan(State& s,const control_program::PhysicsStep& row
     const auto gap=[&](const Vector& p) noexcept {return (p[0]-r.point[0])*r.out[0]+(p[2]-r.point[2])*r.out[2];};
     const auto toward=[&](const Vector& v) noexcept {return -(v[0]*r.out[0]+v[2]*r.out[2]);};
     const float away=gap(m.board_position);
+    // How far the board reaches towards the face, on the way it goes.
+    const auto reach=[&](const Vector& v,float end,float beside) noexcept {
+        const float whole=level(v);
+        const float straight=whole>.1f?std::clamp(toward(v)/whole,0.f,1.f):1.f;
+        return end*straight+beside*std::sqrt(1-straight*straight);
+    };
     if(!s.active) {
         if(!r.valid_until)return std::nullopt;
         if(now>=r.valid_until)return stop("its time is over");
@@ -84,11 +96,14 @@ inline std::optional<Plan> plan(State& s,const control_program::PhysicsStep& row
         if(m.board_up[1]<.5f)return wait("the board is not level");
         if(std::abs(m.velocity[1])>1.f)return wait("the board moves up or down");
         const float pace=toward(m.velocity);
-        if(pace<slowest || pace<shallow*level(m.velocity))return wait("too slow or too shallow");
+        const float whole=level(m.velocity);
+        if(whole<slowest || pace<nearing || pace<shallow*whole)return wait("too slow or too shallow");
+        // Beside a kerb a held jump is most likely meant for a grind on it, and a slide costs no speed.
+        if(crouched && pace<glancing*whole)return wait("he crouches beside it");
         // Whole steps that end before the nose is there, or at least the wheels.
-        int steps=static_cast<int>(std::floor((away-front)/(pace*row.seconds)));
+        int steps=static_cast<int>(std::floor((away-reach(m.velocity,front,side+spare))/(pace*row.seconds)));
         if(steps>soft)return wait(too_far);
-        if(steps<1 && away-wheels>=pace*row.seconds)steps=1;
+        if(steps<1 && away-reach(m.velocity,wheels,side)>=pace*row.seconds)steps=1;
         if(steps<1)return wait("the step is too close");
         // A high step, or a late start: no more than a hop, should the next write be refused.
         if((r.rise+clear)/(static_cast<float>(steps)*row.seconds)>fastest)return wait("too high for the time left");
@@ -108,14 +123,14 @@ inline std::optional<Plan> plan(State& s,const control_program::PhysicsStep& row
         s.step=f.physics_step;
     }
     const float pace=toward(s.speed);
-    const bool past=away<-wheels-.02f;
+    const bool past=away<-reach(s.speed,wheels,side)-.02f;
     float up=0;
-    if(!past && !held && pace>=.5f*slowest) {
+    if(!past && !held && pace>=.5f*nearing) {
         const float left=s.ground+r.rise+clear-m.root_position[1];
-        const auto steps=std::clamp(static_cast<int>(std::floor((away-front)/(pace*row.seconds))),1,soft);
+        const auto steps=std::clamp(static_cast<int>(std::floor((away-reach(s.speed,front,side+spare))/(pace*row.seconds))),1,soft);
         up=std::clamp(left/(static_cast<float>(steps)*row.seconds),-1.f,fastest);
     }
-    Plan out{{s.speed[0],up,s.speed[2]},past || held || pace<.5f*slowest};
+    Plan out{{s.speed[0],up,s.speed[2]},past || held || pace<.5f*nearing};
     s.asked=up;
     return out;
 }

@@ -44,6 +44,7 @@ std::uint64_t try_play_controlled(Play value) {
 }
 bool controlled_play_current(std::uint64_t value) noexcept { return current && value==ticket; }
 bool owns_play(std::uint64_t value) noexcept { return active && value==ticket; }
+bool keep_on_board(std::uint64_t value, float) { return controlled_play_current(value); }
 void cancel_play(std::uint64_t value) {
     if (value==ticket) { active.reset(); current=false; ++cancellations; }
 }

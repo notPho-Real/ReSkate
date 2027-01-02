@@ -2206,6 +2206,11 @@ public:
         if (!skater_animation::seek_owned(ticket, seconds, display_radians)) return "the clip time was refused";
         return {};
     }
+    std::string keep_clip_on_board(std::string_view plugin, std::uint64_t ticket, float height) override {
+        if (!owns_controlled_clip(plugin, ticket)) return "the controlled clip is no longer owned";
+        if (!skater_animation::keep_on_board(ticket, height)) return "the board's height was refused";
+        return {};
+    }
     std::optional<ControlledClipFrame> controlled_clip_frame(std::string_view plugin, std::uint64_t ticket) override {
         if (!owns_controlled_clip(plugin, ticket)) return std::nullopt;
         const auto frame = skater_animation::playback_frame(ticket);

@@ -69,6 +69,10 @@ bool seek_owned(std::uint64_t ticket, float seconds);
 // Atomically publish the owned clip time and a placement-relative display turn.
 // This affects only the drawn body/board and expires with the controlled lease.
 bool seek_owned(std::uint64_t ticket, float seconds, float display_radians);
+// Keep this ticket's pose on the board: height is the board's in the pose the clip was
+// made from (board_height). What the game's own board has moved since lifts or lowers the
+// drawn body and board. Ends with the ticket.
+bool keep_on_board(std::uint64_t ticket, float height);
 // Replace only a current externally clocked clip, retaining its ticket and
 // blend progress. The caller supplies a continuous pose at the phase boundary.
 bool replace_owned(std::uint64_t ticket, std::shared_ptr<const Clip> clip, float seconds = 0);

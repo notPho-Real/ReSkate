@@ -1461,6 +1461,8 @@ void install_control_program_api(Plugin&,lua_State* L) {
     // An RT held since before the wheels left may start one as well, however old it is,
     // counted from the take-off. Also one that turned the board on the ground.
     lua_pushboolean(L,1);lua_setfield(L,-2,"guided_held");
+    // A landing's supported turn that a bump interrupts before it has begun turns when the wheels are back.
+    lua_pushboolean(L,1);lua_setfield(L,-2,"turn_after_hop");
     // How far along the wall from its aim a guided flight may start, in metres.
     lua_pushnumber(L,static_cast<double>(landing_pitch::greatest_shift));lua_setfield(L,-2,"guided_shift");
     // This host can choose where the game's own path crosses the lip: a guide's path.
