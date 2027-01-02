@@ -556,6 +556,48 @@ void edges_hook(std::uintptr_t cache) {
     }
     SetLastError(returned);
 }
+bool edge_query_hook(std::uintptr_t registry, const float* bounds, std::uintptr_t out);
+template <std::size_t N> bool matches(std::uintptr_t address, const std::array<unsigned char, N>& expected);
+// Edges where he comes down. In the air the game looks only 1.2 m around him, so over a kerb
+// it sees none until the last step. Ask its box search about the places the program names, in
+// the same step as the game's own search and into a list of our own.
+void look_ahead(const candidate::Observation& live) noexcept {
+    const auto search = control_program::rail_search(live.owner);
+    if (!search || live.disabled)
+        return;
+    std::uintptr_t registry{};
+    if (!memory::peek(edge_image + abi::edge_registry, registry) || !registry)
+        return;
+    // With placements the search is hooked, and the hook adds their edges.
+    const bool hooked = placement_active.load(std::memory_order_acquire);
+    if (!hooked && !matches(edge_image + abi::edge_query, abi::edge_query_prefix))
+        return;
+    const auto query = hooked ? &edge_query_hook : reinterpret_cast<bool (*)(std::uintptr_t, const float*, std::uintptr_t)>(edge_image + abi::edge_query);
+    struct alignas(64) List {
+        std::array<std::byte, abi::edge_list> bytes;
+    };
+    static thread_local List list;
+    static thread_local std::array<control_program::RailEdge, control_program::RailSearch::most_edges> found;
+    std::size_t count = 0;
+    const auto out = reinterpret_cast<std::uintptr_t>(list.bytes.data());
+    for (const auto& center : search->centers) {
+        constexpr float half = control_program::RailSearch::half;
+        alignas(16) const std::array<float, 8> bounds{center[0] - half, center[1] - half, center[2] - half, 0,
+                                                      center[0] + half, center[1] + half, center[2] + half, 0};
+        std::uint32_t edges{};
+        std::memcpy(list.bytes.data(), &edges, sizeof edges);
+        if (!query(registry, bounds.data(), out))
+            continue;
+        std::memcpy(&edges, list.bytes.data(), sizeof edges);
+        for (std::uint32_t i = 0; edges <= 100 && i < edges && count < found.size(); ++i) {
+            placement_geometry::Edge edge{};
+            std::memcpy(&edge, list.bytes.data() + abi::edge_data + i * sizeof(edge), sizeof edge);
+            if (placement_geometry::finite(edge))
+                found[count++] = {placement_geometry::xyz(edge.from), placement_geometry::xyz(edge.to)};
+        }
+    }
+    control_program::note_rail_edges(live.owner, search->id, {found.data(), count});
+}
 std::uintptr_t candidate_hook(std::uintptr_t receiver, std::uintptr_t output, std::uint8_t mode) {
     const auto saved = GetLastError();
     launch_sample = {};
@@ -594,6 +636,8 @@ std::uintptr_t candidate_hook(std::uintptr_t receiver, std::uintptr_t output, st
     SetLastError(saved);
     const auto result = candidate::invoke(candidate_original, receiver, output, mode, live.owner.context, empty);
     const auto returned = GetLastError();
+    if (live.matches_owner() && live.family == 200 && solo_launch())
+        look_ahead(live);
     if (live.state == 103 && !live.count && candidate::same_approach(gathered, live) && solo_launch()) {
         const auto after = edge_sample(live.cache, live.pair);
         if (candidate::same_approach(live, after) &&

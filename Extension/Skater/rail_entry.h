@@ -1,6 +1,8 @@
 #pragma once
 #include <cstdint>
 #include <array>
+#include <optional>
+#include <span>
 #include <string>
 
 namespace dingosdk { struct NoBailSkater; }
@@ -25,6 +27,22 @@ void note_ground_edge(const NoBailSkater&,const RailEntrySnapshot&,std::uint64_t
 // went unaided. Called from the physics thread and never waits for the program.
 void note_unaided_launch(const NoBailSkater&,const RailEntrySnapshot&,std::uint64_t now,
                          std::array<float,3> shift,float seconds) noexcept;
+// A held button in the air reaches for a rail the game itself does not aim at. The
+// program names places on his way down, the physics thread asks the game for the edges
+// there, and the client thread looks for a wall in between. Nobody waits for anybody.
+struct RailEdge {std::array<float,3> from{},to{};};
+struct RailSearch {
+    static constexpr std::size_t places=4,most_edges=64;
+    static constexpr float half=1.2f; // As the game's own search around him.
+    std::uint64_t id{};
+    std::array<std::array<float,3>,places> centers{};
+};
+struct RailSight {std::uint64_t id{};std::array<float,3> from{},to{};};
+std::optional<RailSearch> rail_search(const NoBailSkater&) noexcept;
+void note_rail_edges(const NoBailSkater&,std::uint64_t id,std::span<const RailEdge>) noexcept;
+std::optional<RailSight> rail_sight() noexcept;
+// clear: nothing stands between him and the rail. A line that cannot be looked at is not clear.
+void note_rail_sight(std::uint64_t id,bool clear) noexcept;
 #if defined(DINGOSDK_DEV_TOOLS)
 // What became of a late Y: why it has not steered him yet, or that it has.
 struct LateLaunch {

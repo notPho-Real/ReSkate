@@ -42,6 +42,7 @@
 #include "Extension/Skater/launches.h"
 #include "Extension/Skater/push_grace.h"
 #include "Extension/Skater/pad_hide.h"
+#include "Extension/Skater/rail_entry.h"
 #include "Engine/Game/Skater/first_person_cycle.h"
 #include "Extension/Multiplayer/Hud/custom_nametags.h"
 #include "Extension/Skater/xray.h"
@@ -1570,6 +1571,13 @@ public:
     }
     std::optional<control_program::Status> input_program_status(std::string_view plugin,std::string* why) override {
         flush_turn_outcomes();
+        // A wall may end as far from the rail as its own edge is, six inches.
+        if(const auto line=control_program::rail_sight()) {
+            const auto probe=probe_local_surface_counted(line->from,line->to);
+            const auto& at=probe.position;
+            control_program::note_rail_sight(line->id,probe.available && (!probe.hit ||
+                std::hypot(at[0]-line->to[0],at[1]-line->to[1],at[2]-line->to[2])<=.15f));
+        }
         return control_program::status(plugin,why);
     }
     std::optional<control_program::Press> input_program_press(std::string_view plugin,unsigned control,
@@ -1610,7 +1618,7 @@ public:
             if(!press || press->lost || !press->origin.valid || !press->current.valid ||
                press->sequence!=request.sequence || press->current.physics_step!=request.step ||
                press->current.owner!=binding->owner || press->current.owner_generation!=binding->owner_generation ||
-               request.valid_until<press->at || request.valid_until-press->at>
+               request.valid_until<press->at || request.valid_until-control_program::flight_press_at(*press)>
                    // Geometry grants no motion. Only a guided start or a ride may use the longer window.
                    (request.control==17 || request.wall?transfer_guide::blocked_press_ms:std::uint64_t{150}))return result;
             ClearanceState next;

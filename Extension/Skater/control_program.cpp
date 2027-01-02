@@ -93,6 +93,19 @@ constexpr auto press_channels() noexcept {
     return channels;
 }
 input::PressClaims<PressRecord,18> presses{press_channels(),0,2};
+// The RT that was still down when the wheels left, and became the flight's.
+std::uint64_t held_trigger{};
+// RT went down while riding, and this is the one flight since. The old games look
+// for the far ramp at every step while the button is down, however long that is.
+bool held_over_edge(const Event& edge,const skater_control::Frame& current) noexcept {
+    const auto& origin=edge.origin;
+    return origin.valid && !origin.airborne && !origin.rail_family && !edge.balance_episode &&
+        origin.state>=100 && origin.state<=103 && origin.owner==current.owner &&
+        origin.owner_generation==current.owner_generation && origin.air_departure==current.air_departure &&
+        current.valid && current.airborne && !current.rail_family &&
+        origin.airborne_episode!=UINT64_MAX && current.airborne_episode==origin.airborne_episode+1 &&
+        current.airborne_started_known && edge.at<=current.airborne_started_at;
+}
 std::mutex mutex;
 std::atomic<unsigned> selected{no_controller};
 std::shared_ptr<const Compiled> program;
@@ -2055,7 +2068,21 @@ bool held_stance(const skater_control::Frame& value,bool historical=false) noexc
     return !value.airborne && value.sampled_at>=push_handoff_at && (push_due(value.sampled_at) ||
         value.sampled_at-push_handoff_at<=skater_control::NativePushContact::recovery_ms);
 }
+// The board is being lifted over a low step, or has just come over one (step_up.h).
+// A jump held on the way goes on: the wheels are free only because of the lift, and
+// the game may call that its own hop (605) or a flight. Its release waits for them.
+std::uint64_t step_over_until{};
+bool step_lifting{}; // From its first write to its last.
+constexpr std::uint64_t step_over_ms=150;
+bool over_step(const skater_control::Frame& value) noexcept {
+    return step_over_until && value.valid && value.sampled_at<=step_over_until && !value.rail_family &&
+        !gesture_origin.rail_family && !air_gesture && !launch_release_sent && value.mode<=2 &&
+        value.owner==gesture_origin.owner && value.owner_generation==gesture_origin.owner_generation &&
+        (!value.flip_known || value.flip_id==-1) &&
+        (value.state==100 || value.state==103 || value.state==605 || value.state==200 || value.state==201);
+}
 bool held_ground(const skater_control::Frame& value) noexcept {
+    if(over_step(value))return true;
     if(gesture_origin.rail_family && rail_ready(value))return true;
     if(ground_setup(value))return true;
     if(balance_handoff && value.valid && !value.airborne && !value.rail_family &&
@@ -2782,12 +2809,13 @@ void clear_locked(const char* why="native input was released") noexcept {
     program.reset();plugin.clear();reservation=session=ticket=0;rail_exit={};air_flip={};rider={};rider_generation=0;
     grab_mode_sequence=0;
     rail_button.reset();rail_x_window={};
-    journal.reset();physics_history.reset();presses.reset();previous={};direction=0;unread_throw={};unread_press={};baselined=false;progress={};captured={};captured_binding={};captured_push_contact=captured_switch_contact=false;captured_return_contacts=0;reset_push();walk={};
+    journal.reset();physics_history.reset();presses.reset();held_trigger=0;previous={};direction=0;unread_throw={};unread_press={};baselined=false;progress={};captured={};captured_binding={};captured_push_contact=captured_switch_contact=false;captured_return_contacts=0;reset_push();walk={};
 #if defined(DINGOSDK_DEV_TOOLS)
     packet_order={};
 #endif
     gesture_playback.cancel();gesture_clock={};gesture_tick=gesture_step=gesture_setup_step=physical_at=0;
     gesture_setup_delivered=gesture_observation_current=false;gesture_control={};gesture_origin={};pending_decision={};control_versions={};
+    step_over_until=0;step_lifting=false;
     launch_frame={};launch_live=launch_release_sent=launch_jump_observed=air_gesture=false;air_gesture_conflicts=0;rail_release.reset();retired_rail_controls=0;
 }
 bool current_locked() noexcept {
@@ -3193,6 +3221,10 @@ void physics_step(const control_observer::Observation& observation) noexcept {
         if(!rail_release.pressed_at)cancel_gesture();
         return;
     }
+    if(over_step(current)) {
+        // The jump is still to come, from the ground behind the step.
+        gesture_origin.airborne_episode=current.airborne_episode;gesture_origin.air_departure=current.air_departure;
+    }
     follow_stance(current);
     if(launch_live) {
         if(launch_release_sent && launch_jump_observed && !gesture_origin.rail_family && current.airborne &&
@@ -3524,7 +3556,7 @@ std::string configure(std::string_view owner,Definition definition,std::uint64_t
     rider=owner_now;rider_generation=observed.binding.owner_generation;progress={};progress.enabled=true;progress.session=session;
     grab_mode_sequence=0;
     rail_button.reset();rail_x_window={};
-    journal.reset();physics_history.reset();presses.reset();previous={};direction=0;unread_throw={};unread_press={};baselined=false;ticket=0;rail_exit={};air_flip={};captured={};captured_binding={};captured_push_contact=captured_switch_contact=false;captured_return_contacts=0;reset_push();walk={};
+    journal.reset();physics_history.reset();presses.reset();held_trigger=0;previous={};direction=0;unread_throw={};unread_press={};baselined=false;ticket=0;rail_exit={};air_flip={};captured={};captured_binding={};captured_push_contact=captured_switch_contact=false;captured_return_contacts=0;reset_push();walk={};
 #if defined(DINGOSDK_DEV_TOOLS)
     packet_order={};
 #endif
@@ -3625,6 +3657,14 @@ std::optional<StepPage> steps(std::string_view owner,std::optional<StepCursor> c
         for(std::size_t i=0;i<page.count;++i)balance->read_switch(page.rows[i].frame,page.rows[i].balance);
     return page;
 }
+std::uint64_t flight_press_at(const Press& press) noexcept {
+    const auto& from=press.origin;const auto& now=press.current;
+    return press.control.source==input::ControlSource::triggers && press.control.code==1 && !press.balance_episode &&
+        from.valid && !from.airborne && now.valid && now.airborne && now.airborne_started_known &&
+        from.owner==now.owner && from.owner_generation==now.owner_generation && from.air_departure==now.air_departure &&
+        from.airborne_episode!=UINT64_MAX && now.airborne_episode==from.airborne_episode+1?
+        std::max(press.at,now.airborne_started_at):press.at;
+}
 std::optional<Press> press(std::string_view owner,unsigned control,std::uint64_t sequence,
         bool claim,std::uint64_t now,bool next) noexcept {
     logging::Locked lock(mutex);
@@ -3675,6 +3715,22 @@ std::optional<Press> press(std::string_view owner,unsigned control,std::uint64_t
        retained.press.origin.owner_generation!=observed.binding.owner_generation))return std::nullopt;
     // An uncorrelated edge remains readable so ordered consumers can advance.
     // It can never be claimed or gain authority from the current observation.
+    // RT still down since before the edge now belongs to the flight, also when it
+    // turned the board on the way there. A turn that goes on keeps it.
+    const auto& flight=observed.action;
+    if(claim && control==17 && retained.press.sequence==latest.press.sequence && !retained.released &&
+       held_over_edge(retained.press,flight) && now>=flight.airborne_started_at &&
+       now-flight.airborne_started_at<=transfer_guide::blocked_press_ms) {
+        const auto edge=flight.airborne_started_at;
+        const bool turned=retained.owner==2 && retained.press.sequence==support_turn_sequence &&
+            !reserved_turn.sequence && (!balance || !balance->support_turn_active());
+        const bool old=!retained.owner && edge-retained.press.at>transfer_guide::early_press_ms;
+        if((turned && presses.pass(17,retained.press.sequence,2,1,edge)) ||
+           (old && presses.claim(17,1,edge,now,
+               [](std::span<const std::uint64_t> footprint){return journal.consume(footprint,1);}))) {
+            retained.owner=1;held_trigger=retained.press.sequence;
+        }
+    }
     if(claim && retained.owner!=1) {
         if(now-retained.press.at>input::SequenceProgram::maximum_window_ms)return std::nullopt;
         const auto consume=[&](std::span<const std::uint64_t> footprint){return journal.consume(footprint,1);};
@@ -3701,7 +3757,7 @@ std::optional<Press> press(std::string_view owner,unsigned control,std::uint64_t
     result.balance_episode=retained.press.balance_episode;
     result.push_lease_owner=lease_owner();
     result.direct_candidate=retained.press.sequence==latest.press.sequence && direct_candidate(control,retained);
-    result.released=retained.released;result.claimed=retained.owner==1;return result;
+    result.released=retained.released;result.claimed=retained.owner==1;result.turned=retained.owner==2;return result;
 }
 std::string decide(std::string_view owner,Decision decision,std::uint64_t now) {
     logging::Locked lock(mutex);
@@ -3876,16 +3932,44 @@ struct UnaidedLaunch {
 std::mutex unaided_mutex; // Held for a copy only.
 UnaidedLaunch unaided_note{};
 UnaidedLaunch unaided{}; // The program's own, under its lock.
+// A rail beside the spot where he would land. The game aims at one only when the plain
+// jump ends within about 0.4 m of it (21 of 21 takeoffs at one kerb, AC359 to AC479).
+struct RailReach {
+    static constexpr float over=.10f;         // The board over an edge it stands on.
+    static constexpr float settled=.45f;      // A launch still swings the measured speed.
+    static constexpr float walking=2.f;       // Slower than this he goes nowhere.
+    static constexpr float steep=2.f;         // Up against along at the takeoff. The lip has the button there.
+    static constexpr float exact=.05f;
+    static constexpr std::uint64_t answer_ms=250;
+    std::uint64_t episode{},asked_at{},edges_at{},sight_at{},sight_id{};
+    std::array<float,3> sight_to{};
+    std::array<RailEdge,RailSearch::most_edges> edges{};
+    std::size_t count{};
+    bool asked{},seen{},clear{};
+};
+RailReach reach{}; // The program's own, under its lock.
+struct ReachMail {
+    NoBailSkater owner{};
+    RailSearch search{};
+    bool wanted{},answered{};
+    std::array<RailEdge,RailSearch::most_edges> edges{};
+    std::size_t count{};
+    std::optional<RailSight> sight;
+    std::uint64_t looked{};
+    bool clear{};
+} reach_mail{}; // Under unaided_mutex.
+std::uint64_t reach_ids{}; // Under the program's lock.
 #if defined(DINGOSDK_DEV_TOOLS)
 LateLaunch late_launch_row{}; // Under unaided_mutex. Written out by the physics step, outside every lock.
-void note_late_launch(std::string_view why,std::uint64_t sequence,std::uint64_t step,float left=0,float x=0,float z=0) noexcept {
+void note_late_launch(std::string_view why,std::uint64_t sequence,std::uint64_t step,float left=0,float x=0,float z=0,
+        const std::array<float,3>* way=nullptr) noexcept {
     std::lock_guard lock(unaided_mutex);
     auto& row=late_launch_row;
     if(row.sequence==sequence && row.reason==why)return;
-    try {row={std::string(why),sequence,step,unaided.shift,{x,z},left,true};} catch(...) {}
+    try {row={std::string(why),sequence,step,way?*way:unaided.shift,{x,z},left,true};} catch(...) {}
 }
 #else
-void note_late_launch(std::string_view,std::uint64_t,std::uint64_t,float=0,float=0,float=0) noexcept {}
+void note_late_launch(std::string_view,std::uint64_t,std::uint64_t,float=0,float=0,float=0,const std::array<float,3>* =nullptr) noexcept {}
 #endif
 const char* motion_authority_refusal(const Binding& expected,std::uint32_t cancel_controls,
         const skater_control::Frame& transport,const NoBailSkater& owner,std::uint64_t now,MotionCheck check,
@@ -3968,7 +4052,8 @@ const char* air_motion_refusal(const AirMotionRequest& request,const skater_cont
        original.press.origin.rail_family ||
        original.press.origin.owner!=current.owner ||
        original.press.origin.owner_generation!=current.owner_generation ||
-       !(guided || request.late_launch?guided_press(original.press,current):
+       !((guided && request.control==17 && original.press.sequence==held_trigger)?held_over_edge(original.press,current):
+         guided || request.late_launch?guided_press(original.press,current):
             original.press.origin.airborne &&
             original.press.origin.airborne_episode==current.airborne_episode &&
             original.press.origin.air_departure==current.air_departure))
@@ -3976,7 +4061,8 @@ const char* air_motion_refusal(const AirMotionRequest& request,const skater_cont
     if(original.press.origin.sampled_at>original.press.at ||
        original.press.at-original.press.origin.sampled_at>150 ||
        now<original.press.at || request.valid_until<original.press.at ||
-       request.valid_until-original.press.at>
+       request.valid_until-(guided && request.control==17 && original.press.sequence==held_trigger?
+            current.airborne_started_at:original.press.at)>
            (request.face.steered()?transfer_guide::blocked_press_ms:
             request.contact?PreparedMotionRequest::longest_press_ms:
             request.late_launch?std::uint64_t{1500}:std::uint64_t{150}))
@@ -4079,7 +4165,7 @@ std::string queue_motion_locked(std::string_view owner,const AirMotionRequest& r
         if(!source->frame.airborne_episode || source->frame.airborne_episode==rail_motion_episode)
             return "rail approach already used for this flight";
         const auto dx=request.velocity[0]-copied.velocity[0],dz=request.velocity[2]-copied.velocity[2];
-        if(!(copied.velocity[1]<0) || request.velocity[1]!=copied.velocity[1] ||
+        if(!(copied.velocity[1]<0 || (request.late_launch && request.rail_reach)) || request.velocity[1]!=copied.velocity[1] ||
            !(dx*dx+dz*dz<=1.70f*1.70f) || !(request.gravity>=3 && request.gravity<=60))
             return "rail approach requires bounded horizontal motion on descent";
     }
@@ -4194,6 +4280,208 @@ void make_up_launch(const control_observer::ControlFrames& seen,std::uint64_t no
     } catch(...) {}
     unaided={};
 }
+struct Fall {
+    std::array<float,3> position{},velocity{};
+    float gravity{};
+    // Seconds until the board comes down to this height, or nothing when it never gets there.
+    std::optional<float> until(float height) const noexcept {
+        const float root=velocity[1]*velocity[1]+2*gravity*(position[1]-height);
+        if(!(root>=0))return std::nullopt;
+        const float seconds=(velocity[1]+std::sqrt(root))/gravity;
+        return std::isfinite(seconds) && seconds>0 && seconds<4?std::optional(seconds):std::nullopt;
+    }
+};
+// One step's speed swings as the board turns, so take it from the way he made in the last
+// quarter of a second, and his fall from how that changed.
+std::optional<Fall> measured_fall(const skater_control::Frame& f) noexcept {
+    const auto rows=physics_history.events();
+    std::array<const PhysicsStep*,24> flight{};
+    std::size_t count=0;
+    float seconds=0;
+    for(std::size_t i=rows.size();i>0 && count<flight.size();--i) {
+        const auto& row=rows[i-1];
+        if(!row.motion.known || !row.motion.root_known || !(row.seconds>0) || !same_transfer(row.frame,f) ||
+           (count && flight[count-1]->frame.physics_step!=row.frame.physics_step+1))break;
+        if(count)seconds+=flight[count-1]->seconds;
+        flight[count++]=&row;
+        if(seconds>=.25f)break;
+    }
+    if(count<4 || seconds<.09f)return std::nullopt;
+    const auto& last=*flight[0];
+    const auto& first=*flight[count-1];
+    const auto& middle=*flight[count/2];
+    float late=0;
+    for(std::size_t i=0;i<count/2;++i)late+=flight[i]->seconds;
+    const float early=seconds-late;
+    Fall fall;fall.position=last.motion.board_position;
+    const auto rise=[](const PhysicsStep& a,const PhysicsStep& b){return b.motion.board_position[1]-a.motion.board_position[1];};
+    fall.gravity=11.f; // A short look says too little about it.
+    if(seconds>=.16f)fall.gravity=std::clamp((rise(first,middle)/early-rise(middle,last)/late)/(seconds*.5f),8.f,16.f);
+    for(std::size_t i=0;i<3;++i)
+        fall.velocity[i]=(last.motion.board_position[i]-first.motion.board_position[i])/seconds;
+    fall.velocity[1]-=fall.gravity*seconds*.5f;
+    return std::all_of(fall.velocity.begin(),fall.velocity.end(),[](float v){return std::isfinite(v) && std::abs(v)<60;})?
+        std::optional(fall):std::nullopt;
+}
+struct RailWay {std::array<float,3> point{},shift{};float seconds{};};
+// Of two rails the one nearest to his way takes him.
+std::optional<RailWay> nearest_rail(const Fall& fall,std::span<const RailEdge> edges,float most) noexcept {
+    std::optional<RailWay> best;
+    float least=most;
+    for(const auto& edge:edges) {
+        const float x=edge.to[0]-edge.from[0],y=edge.to[1]-edge.from[1],z=edge.to[2]-edge.from[2];
+        const float length=x*x+z*z;
+        if(!(length>.04f) || y*y>length)continue;
+        float along=.5f;
+        std::optional<RailWay> way;
+        // A sloped rail is met at a height that depends on where.
+        for(unsigned turn=0;turn<4;++turn) {
+            const auto seconds=fall.until(edge.from[1]+y*std::clamp(along,0.f,1.f)+RailReach::over);
+            if(!seconds){way.reset();break;}
+            const float px=fall.position[0]+fall.velocity[0]**seconds,pz=fall.position[2]+fall.velocity[2]**seconds;
+            along=((px-edge.from[0])*x+(pz-edge.from[2])*z)/length;
+            const std::array<float,3> point{edge.from[0]+x*along,edge.from[1]+y*along,edge.from[2]+z*along};
+            way=RailWay{point,{point[0]-px,0,point[2]-pz},*seconds};
+            if(y==0)break;
+        }
+        // He has to come down beside it, not before it begins or after it ends.
+        if(!way || along<0 || along>1)continue;
+        const float beside=std::hypot(way->shift[0],way->shift[2]);
+        if(beside<=least){least=beside;best=way;}
+    }
+    return best;
+}
+void stop_reach() noexcept {
+    reach={};
+    std::lock_guard lock(unaided_mutex);reach_mail={};
+}
+// With the button held he takes a rail the game does not aim at, in any part of the jump.
+void reach_rail(const control_observer::ControlFrames& seen,std::uint64_t now) noexcept {
+    const auto& f=seen.action;
+    if(!program || !program->definition.rail_entry || !program->definition.rail_entry->reach_cm) {
+        if(reach.episode)stop_reach();
+        return;
+    }
+    if(!f.valid)return;
+    const auto& policy=*program->definition.rail_entry;
+    const auto& intent=entry_intent.value;
+    // The game's own held back plan comes first, and there is one correction in a flight.
+    if(!f.airborne || f.rail_family || !f.airborne_episode || unaided || rail_motion_episode==f.airborne_episode ||
+       intent.decision!=RailEntryDecision::allow || entry_intent.tapped || !intent.sequence) {
+        if(reach.episode)stop_reach();
+        return;
+    }
+    if(reach.episode!=f.airborne_episode) {stop_reach();reach.episode=f.airborne_episode;}
+    const auto rows=physics_history.events();
+    if(rows.empty() || !same_transfer(rows.back().frame,f) || f.physics_step-rows.back().frame.physics_step>1)return;
+    const auto& row=rows.back();
+    const auto fall=measured_fall(f);
+    if(!fall)return;
+    float ground=fall->position[1],flown=0;
+    for(std::size_t i=rows.size();i>0;--i) {
+        const auto& old=rows[i-1];
+        if(!old.motion.known)break;
+        ground=old.motion.board_position[1];
+        if(!same_transfer(old.frame,f))break;
+        flown+=old.seconds;
+    }
+    const float along=std::hypot(fall->velocity[0],fall->velocity[2]);
+    if(along<RailReach::walking || fall->velocity[1]+fall->gravity*flown>RailReach::steep*along)return;
+    bool answered=false;
+    {
+        std::lock_guard lock(unaided_mutex);
+        if(reach.asked && reach_mail.answered) {
+            answered=true;reach.edges=reach_mail.edges;reach.count=reach_mail.count;
+            reach_mail.wanted=reach_mail.answered=false;
+        }
+        if(reach.sight_id && reach_mail.looked==reach.sight_id) {
+            reach.seen=true;reach.clear=reach_mail.clear;reach_mail.looked=0;reach_mail.sight.reset();
+        }
+    }
+    if(answered){reach.asked=false;reach.edges_at=now;}
+    const auto ask=[&] {
+        // Street level as at the takeoff, one floor up, and two down for a drop.
+        RailSearch search;search.id=++reach_ids;
+        std::size_t place=0;
+        for(const float level:{0.f,1.6f,-1.8f,-3.6f}) {
+            const float height=ground+level;
+            const auto seconds=fall->until(height).value_or(std::max(0.f,fall->velocity[1]/fall->gravity));
+            search.centers[place++]={fall->position[0]+fall->velocity[0]*seconds,height,fall->position[2]+fall->velocity[2]*seconds};
+        }
+        reach.asked=true;reach.asked_at=now;
+        std::lock_guard lock(unaided_mutex);
+        reach_mail.owner=rider;reach_mail.search=search;reach_mail.wanted=true;reach_mail.answered=false;
+    };
+    if(!reach.asked && (!reach.edges_at || now-reach.edges_at>100))ask();
+    if(!reach.edges_at || now-reach.edges_at>RailReach::answer_ms)return;
+    const auto way=nearest_rail(*fall,{reach.edges.data(),reach.count},static_cast<float>(policy.reach_cm)*.01f);
+    if(!way)return;
+    const float beside=std::hypot(way->shift[0],way->shift[2]);
+    if(beside<=RailReach::exact)return; // He comes down on it.
+    const auto reachable=[beside](float left) {
+        return left>=UnaidedLaunch::shortest && beside-UnaidedLaunch::fastest*left<=UnaidedLaunch::catches;
+    };
+    if(!reachable(way->seconds)) {
+        note_late_launch("reach: too late for the way left",intent.sequence,f.physics_step,way->seconds,0,0,&way->shift);return;
+    }
+    // A rail he can still get to on the way down waits for it, as the held back plan does.
+    if(fall->velocity[1]>=0 && reachable((way->seconds-fall->velocity[1]/fall->gravity)*.85f))return;
+    if(std::hypot(row.motion.velocity[0]-fall->velocity[0],row.motion.velocity[2]-fall->velocity[2])>RailReach::settled) {
+        note_late_launch("reach: the launch still swings him",intent.sequence,f.physics_step,way->seconds,0,0,&way->shift);return;
+    }
+    // One look from him to the spot, again for another spot or after a while.
+    const auto apart=[](const std::array<float,3>& a,const std::array<float,3>& b) {
+        return std::hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2]);
+    };
+    if(!reach.sight_id || now-reach.sight_at>(reach.seen && !reach.clear?30u:100u) || apart(reach.sight_to,way->point)>.5f) {
+        if(reach.sight_id && !reach.seen && now-reach.sight_at<=RailReach::answer_ms)return;
+        reach.sight_id=++reach_ids;reach.sight_at=now;reach.sight_to=way->point;reach.seen=reach.clear=false;
+        std::lock_guard lock(unaided_mutex);
+        reach_mail.sight=RailSight{reach.sight_id,row.motion.board_position,way->point};
+        return;
+    }
+    if(!reach.seen)return;
+    if(!reach.clear) {
+        note_late_launch("reach: something stands between",intent.sequence,f.physics_step,way->seconds,0,0,&way->shift);return;
+    }
+    auto velocity=row.motion.velocity;
+    float x=fall->velocity[0]+way->shift[0]/way->seconds-velocity[0],z=fall->velocity[2]+way->shift[2]/way->seconds-velocity[2];
+    constexpr float most=UnaidedLaunch::fastest-.001f;
+    if(const float speed=std::hypot(x,z);speed>most){x*=most/speed;z*=most/speed;}
+    velocity[0]+=x;velocity[2]+=z;
+    AirMotionRequest request{{session,physics_history.tail_cursor().epoch,rider_generation,
+        program->definition.controller,key(rider)},policy.control,intent.sequence,row.frame.physics_step,now+50,
+        velocity,transfer_guide::path_gravity,{.05f,.00001f,.60f,.25f},policy.cancel_controls};
+    request.late_launch=request.rail_reach=true;
+    try {
+        const auto why=queue_motion_locked(plugin,request,MotionBoundary::velocity,now);
+        note_late_launch(why.empty()?std::string{"reach: asked"}:"reach: "+why,intent.sequence,f.physics_step,way->seconds,x,z,&way->shift);
+    } catch(...) {}
+}
+}
+std::optional<RailSearch> rail_search(const NoBailSkater& owner) noexcept {
+    std::lock_guard lock(unaided_mutex);
+    return reach_mail.wanted && !reach_mail.answered && reach_mail.owner==owner?std::optional(reach_mail.search):std::nullopt;
+}
+void note_rail_edges(const NoBailSkater& owner,std::uint64_t id,std::span<const RailEdge> edges) noexcept {
+    std::lock_guard lock(unaided_mutex);
+    if(!reach_mail.wanted || reach_mail.owner!=owner || reach_mail.search.id!=id)return;
+    reach_mail.count=0;
+    for(const auto& edge:edges) {
+        if(reach_mail.count==reach_mail.edges.size())break;
+        bool finite=true;
+        for(const auto& end:{edge.from,edge.to})for(const float v:end)finite=finite && std::isfinite(v) && std::abs(v)<1e5f;
+        if(finite)reach_mail.edges[reach_mail.count++]=edge;
+    }
+    reach_mail.answered=true;
+}
+std::optional<RailSight> rail_sight() noexcept {
+    std::lock_guard lock(unaided_mutex);
+    return std::exchange(reach_mail.sight,std::nullopt);
+}
+void note_rail_sight(std::uint64_t id,bool clear) noexcept {
+    std::lock_guard lock(unaided_mutex);
+    reach_mail.looked=id;reach_mail.clear=clear;
 }
 #if defined(DINGOSDK_DEV_TOOLS)
 bool take_late_launch(LateLaunch& row) noexcept {
@@ -4290,7 +4578,7 @@ bool lift_over_step(std::uintptr_t core,std::uint64_t now,AirMotionWriter writer
     if(!step_lift_armed.load(std::memory_order_acquire))return false;
     logging::Locked lock(mutex);
     auto& lift=step_lift;
-    const auto done=[&] {lift.drop();step_lift_armed.store(false,std::memory_order_release);return false;};
+    const auto done=[&] {lift.drop();step_lifting=false;step_lift_armed.store(false,std::memory_order_release);return false;};
     if(!writer || !program || core!=rider.core || !current_locked() || lift.request.binding.session!=session)return done();
     if(air_motion_pending.load(std::memory_order_relaxed))return false;
     NoBailSkater current_owner{};const auto current=frame(now,current_owner).action;
@@ -4298,12 +4586,16 @@ bool lift_over_step(std::uintptr_t core,std::uint64_t now,AirMotionWriter writer
     if(!same_rider(current,current_owner) || rows.empty() || rows.back().frame!=current)
         return lift.active && now-lift.started>step_up::longest_lift_ms?done():false;
     const bool known=captured.known && now>=captured.at && now-captured.at<input::PadOutputs::lifetime_ms;
-    // A rail rule that is searching, a grab and a flip own the board themselves.
+    // A rail rule that is searching, a grab and a flip own the board themselves. So does
+    // a jump that was let go. One still held is only a crouch: it goes over like any ride.
+    const bool crouched=gesture_owns_motion() && !air_gesture && !launch_release_sent &&
+        (lift.active || !progress.gesture.release_sequence);
     const bool held=!known || (captured.pad.buttons&lift.request.controls) || rail_input.active || grab_input.active ||
-        gesture_owns_motion();
+        (gesture_owns_motion() && !crouched);
     const auto before=lift;
     const auto plan=step_up::plan(lift,rows.back(),held,now);
     if(!plan) {
+        if(!lift.active)step_lifting=false;
         if(!lift.request.valid_until)done();
         return false;
     }
@@ -4319,6 +4611,7 @@ bool lift_over_step(std::uintptr_t core,std::uint64_t now,AirMotionWriter writer
         if(!before.active)lift=before;
         return false;
     }
+    step_over_until=now+step_over_ms;step_lifting=true;
     if(plan->last)done();
     return true;
 }
@@ -4460,7 +4753,8 @@ PitchEdge pitch_edge(const skater_control::Frame& current,std::uint64_t now) noe
     for(const auto& e:journal.events()) {
         if(e.sequence<pitch_request.sequence || e.token.source!=input::ControlSource::triggers ||
            e.token.code!=1)continue;
-        if(e.sequence==pitch_request.sequence)original=e.owners==1 && e.token.edge==input::ControlEdge::press;
+        // The turn on the ground keeps its mark on a press that was held over the edge.
+        if(e.sequence==pitch_request.sequence)original=(e.owners==1 || e.sequence==held_trigger) && e.token.edge==input::ControlEdge::press;
         else if(e.sequence==rt.press.sequence) {
             if(!original || !released || e.owners!=rt.owner)return PitchEdge::refused;
             if(!rt.owner && !reserved_turn.sequence &&
@@ -6434,6 +6728,7 @@ void observe(unsigned controller,const std::optional<input::PadOutput>& physical
     observe_air_sticks(observed,now);
     observe_rail_launch(observed,now);
     make_up_launch(observed,now);
+    reach_rail(observed,now);
     auto match=program->rules.recognize(journal.events(),now,[&](std::uint64_t sequence)->std::optional<std::uint32_t>{
         for(const auto& event:journal.events())if(event.sequence==sequence) {
             if(!event.origin.valid)return std::nullopt;
@@ -7623,19 +7918,20 @@ bool mask(unsigned controller,input::PadOutput& output) noexcept {
             captured_binding.contacts && physical_at-(progress.gesture.release_sequence?progress.gesture.released_at:physical_at)<=150;
         const bool in_push=!gesture_origin.rail_family && captured_binding.valid && !captured_binding.airborne &&
             ((captured_binding.stance_and_push&0x40u) || lifted);
-        if(!air_gesture && gesture_setup_delivered && !launch_release_sent && in_push)gesture_setup_step=gesture_step+1;
+        const bool off_wheels=over_step(captured_binding) && (step_lifting || captured_binding.contacts!=0xc000u);
+        if(!air_gesture && gesture_setup_delivered && !launch_release_sent && (in_push || off_wheels))gesture_setup_step=gesture_step+1;
         // The game can read the stick just before or just after a step is seen
         // here, so the first and last of these may not count. AC281 lost a tap
         // which gave the game one crouched step.
         const unsigned setup_steps=(gesture_origin.rail_family?1u:2u)+(jumps_wait()?1u:0u);
         if(!air_gesture && gesture_observation_current && progress.gesture.release_sequence && gesture_setup_delivered &&
-           gesture_step>=gesture_setup_step+setup_steps && !crouch_awaited(in_push) &&
+           gesture_step>=gesture_setup_step+setup_steps && !crouch_awaited(in_push || off_wheels) &&
            decision_current(physical_at)) {
             gesture_playback.release(gesture_tick);launch_release_sent=true;crouch_taken.flicked_at=physical_at;
             if(pending_decision.active)pending_decision.release_delivered=true;
         }
         else if(!air_gesture && progress.gesture.release_sequence && gesture_setup_delivered && !launch_release_sent &&
-                crouch_awaited(in_push)) {
+                crouch_awaited(in_push || off_wheels)) {
             const auto since=std::max(crouch_taken.since,progress.gesture.released_at);
             if(physical_at>since && physical_at-since>=CrouchTaken::limit_ms)cancel_gesture();
         }

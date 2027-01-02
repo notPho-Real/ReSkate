@@ -36,6 +36,16 @@ int main(){
     check(!retained.claim(0,Owner::first,500,230,consume) && journal.events()[0].owners==0,
         "conflicting release rejects the entire footprint without consuming its press");
     retained.reset();journal.reset();
+    journal.record({button},250);observe();
+    const auto down=retained.get(0).press.sequence;
+    check(!retained.pass(0,down,Owner::first,Owner::second,700),"nobody can pass on a free press");
+    check(retained.claim(0,Owner::first,500,250,consume) && !retained.pass(0,down+1,Owner::first,Owner::second,700) &&
+        !retained.pass(0,down,Owner::second,Owner::first,700) && !retained.pass(0,down,Owner::first,Owner::none,700) &&
+        retained.pass(0,down,Owner::first,Owner::second,700) && retained.get(0).owner==Owner::second &&
+        retained.get(0).deadline==700,"its owner passes on a button that is still down");
+    journal.record({{button.source,button.code,ControlEdge::release}},270);observe();
+    check(!retained.pass(0,down,Owner::second,Owner::first,900),"not one that was let go");
+    retained.reset();journal.reset();
     journal.record({button},300);
     const std::array press{journal.events()[0].sequence};check(journal.consume(press,16),"seed an already consumed press");
     observe();check(retained.get(0).owner==Owner::cancelled && !retained.claim(0,Owner::first,500,301,consume),

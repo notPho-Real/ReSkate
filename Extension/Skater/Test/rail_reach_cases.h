@@ -225,7 +225,131 @@ inline void jumps() {
         }
     }
 }
+// A rail the game does not aim at, because the plain jump ends too far beside it. The
+// numbers are the street kerb of AC479: 0.17 m beside it at the takeoff, away over it
+// at 0.93 m/s, down 0.51 m past it, three of three. The kerb is two pieces end to end.
+struct Kerb {
+    unsigned reach_cm=100;
+    float off=.51f;               // How far past the kerb the plain jump ends.
+    std::uint64_t press=60,release=5000;
+    std::vector<cp::RailEdge> edges{{{57.15f,-.01f,2.f},{57.15f,-.01f,8.607f}},{{57.15f,-.01f,8.607f},{57.15f,-.01f,17.075f}}};
+    std::optional<bool> clear{true};  // What the line to the rail says. Nothing: nobody looks.
+    std::uint16_t also=0;
+    std::uint8_t trigger=0;
+    float speed=6.9f,rise=3.37f,swing=0;
+    unsigned step=33,poll=8;
+    bool planned=false;           // The game held back a plan of its own.
+    bool other=false;             // The edges are for another rider.
+};
+struct Ridden {float end{};unsigned times{},looks{};std::uint64_t at{};};
+constexpr float kerb_x=57.15f;
+inline Ridden kerb(const Kerb& c) {
+    Ridden result;submits=0;submitted={};
+    if(!setup(0,true))return result;
+    cp::cancel_all();
+    auto def=definition();
+    def.control_order={13,14,15,12,8,16,6,9,17,7};def.capture_buttons=0xf38f;def.capture_axes=12;
+    auto& rule=def.rules.front();rule.action=cp::Action::rail_align;
+    rule.pattern.steps[0].code=15;rule.cancel_controls=0x37030;
+    def.rail_entry=cp::RailEntryPolicy{15,0x37030,true,0,true,c.reach_cm};def.capture_triggers=3;def.observe_motion=true;
+    fixture::observed.sampled_at=100;
+    constexpr float g=9.8f;
+    const float flight=2*c.rise/g,z0=6.77f;
+    const float vx=(c.off+.17f)/flight;
+    const auto place=[&](float t,float extra) {
+        fixture::motion_position={kerb_x-.17f+vx*t+extra,.09f+c.rise*t-.5f*g*t*t,z0+c.speed*t};
+    };
+    fixture::motion_velocity={vx,0,c.speed};place(0,0);
+    check(cp::configure("reach",def,100).empty(),"kerb fixture configures");
+    pad(0,100);fixture::step(110);pad(0,111);
+    const auto intent=cp::rail_entry(fixture::rider,112);
+    if(c.planned)cp::note_unaided_launch(fixture::rider,intent,112,{-.3f,0,0},flight);
+    constexpr std::uint64_t start=127;
+    take_off(start);grind_target::test_target->targeting=false;
+    float extra=0;
+    std::uint64_t next=start+c.step;
+    for(std::uint64_t at=start+2;at<start+static_cast<std::uint64_t>(flight*1000);++at) {
+        const float t=static_cast<float>(at-start)*.001f;
+        extra+=submitted[0]!=0?(submitted[0]-vx)*.001f:0;
+        if(at==next) {
+            next+=c.step;place(t,extra);
+            const float swing=t<.17f?c.swing:0;
+            fixture::motion_velocity={(submitted[0]!=0?submitted[0]:vx)+swing,c.rise-g*t,c.speed};
+            fixture::step(at,c.step>20?30:60);
+            const auto old=submits;
+            cp::execute_air_motion(3,at,curve);
+            if(submits!=old)result.at=at-start;
+            auto rider=fixture::rider;if(c.other)++rider.entity;
+            if(const auto search=cp::rail_search(rider)) {
+                std::vector<cp::RailEdge> found;
+                for(const auto& e:c.edges)for(const auto& p:search->centers) {
+                    bool in=true;
+                    for(unsigned i=0;i<3;++i)in=in && std::max(e.from[i],e.to[i])>=p[i]-1.2f && std::min(e.from[i],e.to[i])<=p[i]+1.2f;
+                    if(in){found.push_back(e);break;}
+                }
+                cp::note_rail_edges(rider,search->id,found);
+            }
+        }
+        if((at-start)%16==5)if(const auto line=cp::rail_sight()) {
+            ++result.looks;
+            if(c.clear)cp::note_rail_sight(line->id,*c.clear);
+        }
+        if((at-start)%c.poll==1) {
+            const bool down=at-start>=c.press && at-start<c.release;
+            pad(static_cast<std::uint16_t>((down?y:0)|(down?c.also:0)),at,down?c.trigger:std::uint8_t{});
+        }
+    }
+    result.end=c.off+extra;result.times=submits;
+    check(submits<=1,"one correction in a flight");
+    return result;
+}
+inline void kerbs() {
+    const auto there=[](const Ridden& r){return r.times==1 && std::abs(r.end)<.20f;};
+    const auto alone=[](const Ridden& r){return !r.times && r.end>.5f-.02f;};
+    const auto say=[](const char* name,const Kerb& c,const Ridden& r) {
+        std::cerr<<"kerb "<<name<<" step "<<c.step<<" poll "<<c.poll<<": off "<<c.off<<" press "<<c.press<<" ends "<<r.end<<" times "<<r.times<<" at "<<r.at<<" looks "<<r.looks<<'\n';
+    };
+    const auto want=[&](bool good,const char* name,const Kerb& c,const Ridden& r){if(!good)say(name,c,r);check(good,name);};
+    for(const unsigned step:{16u,33u})for(const unsigned poll:{4u,8u,16u})for(const std::uint64_t press:{0u,30u,60u,130u,200u}) {
+        const Kerb c{.press=press,.step=step,.poll=poll};
+        const auto r=kerb(c);want(there(r),"AC479, Y held and he takes the kerb",c,r);
+    }
+    for(const float off:{.46f,.52f,.68f,.80f,-.50f,-.80f}) {
+        const Kerb c{.off=off};const auto r=kerb(c);want(there(r),"from either side, up to 0.8 m",c,r);
+    }
+    {const Kerb c{.off=1.2f};const auto r=kerb(c);want(!r.times,"never further than asked",c,r);}
+    {const Kerb c{.reach_cm=45};const auto r=kerb(c);want(alone(r),"nor than the layout allows",c,r);}
+    {const Kerb c{.reach_cm=0};const auto r=kerb(c);want(alone(r) && !r.looks,"off unless asked for",c,r);}
+    {const Kerb c{.press=5000};const auto r=kerb(c);want(alone(r) && !r.looks,"without the button nothing pulls him",c,r);}
+    {const Kerb c{.press=30,.release=90};const auto r=kerb(c);want(alone(r),"let go in time nothing pulls him",c,r);}
+    {const Kerb c{.press=640};const auto r=kerb(c);want(alone(r),"too late to get there",c,r);}
+    {const Kerb c{.clear=false};const auto r=kerb(c);want(alone(r) && r.looks>1,"a wall in between, looked at again",c,r);}
+    {const Kerb c{.clear=std::nullopt};const auto r=kerb(c);want(alone(r),"nobody looked, so nobody knows",c,r);}
+    {const Kerb c{.also=0x4000};const auto r=kerb(c);want(alone(r),"another button held stops it",c,r);}
+    {const Kerb c{.trigger=255};const auto r=kerb(c);want(alone(r),"and so does a trigger",c,r);}
+    {const Kerb c{.other=true};const auto r=kerb(c);want(alone(r),"another rider's rails are not his",c,r);}
+    {const Kerb c{.edges={}};const auto r=kerb(c);want(alone(r),"no rail, no pull",c,r);}
+    {const Kerb c{.speed=.9f,.rise=6};const auto r=kerb(c);want(!r.times,"up and down at a lip the button is not for a rail",c,r);}
+    {const Kerb c{.speed=2.6f,.rise=6};const auto r=kerb(c);want(!r.times,"nor off a steep ramp",c,r);}
+    {const Kerb c{.swing=1.9f};const auto r=kerb(c);want(there(r),"a launch that swings him first, AC479 step 14152",c,r);}
+    // A rail that ends before he comes down, one that begins behind it, and one he leaves behind.
+    {const Kerb c{.edges={{{kerb_x,0,2},{kerb_x,0,9.5f}}}};const auto r=kerb(c);want(alone(r),"a rail that ends before he lands",c,r);}
+    {const Kerb c{.edges={{{kerb_x,0,12.4f},{kerb_x,0,20}}}};const auto r=kerb(c);want(alone(r),"one that begins further on",c,r);}
+    // A raised rail is met earlier on the way down, one he cannot get up to never.
+    {const Kerb c{.edges={{{57.05f,.35f,2},{57.05f,.35f,20}}}};const auto r=kerb(c);want(r.times==1,"a raised rail",c,r);}
+    {const Kerb c{.edges={{{kerb_x,1.4f,2},{kerb_x,1.4f,20}}}};const auto r=kerb(c);want(alone(r),"one above his jump",c,r);}
+    // Two in reach: the nearer one to his way, in either order, also when it turns away from him.
+    const cp::RailEdge near_one{{57.15f,0,2},{57.15f,0,20}},far_one{{58.5f,0,2},{58.5f,0,20}},across{{57.0f,0,9.f},{57.6f,0,12.6f}};
+    for(const bool order:{false,true}) {
+        const Kerb c{.edges=order?std::vector{near_one,far_one}:std::vector{far_one,near_one}};
+        const auto r=kerb(c);want(there(r),"the nearer of two rails",c,r);
+    }
+    {const Kerb c{.edges={near_one,across}};const auto r=kerb(c);want(r.times==1 && r.end>.15f && r.end<.45f,"at a slant and nearer",c,r);}
+    {const Kerb c{.planned=true};const auto r=kerb(c);want(r.times==1 && !r.looks,"the game's own plan comes first",c,r);}
+    grind_target::test_target.reset();
+}
 inline void run() {
+    kerbs();
     for(const unsigned allowance:{0u,120u,250u})tap(allowance,After::nothing);
     for(const auto after:{After::another_button,After::trigger,After::caught,After::landed,After::next_flight})tap(250,after);
     late();

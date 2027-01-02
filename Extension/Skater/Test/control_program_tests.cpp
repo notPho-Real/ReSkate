@@ -8800,6 +8800,7 @@ void retired_rail_exit_cases() {
 #include "ground_motion_cases.h"
 #include "wall_brace_cases.h"
 #include "step_up_cases.h"
+#include "held_trigger_cases.h"
 #include "air_turn_cases.h"
 #include "stance_turn_cases.h"
 #include "weak_pop_cases.h"
@@ -8829,7 +8830,8 @@ int main(){
     rail_bump_cases::run();
     rail_reach_cases::run();
     wall_brace_cases::run();
-    step_up_cases::run();
+    step_up_cases::run();step_up_crouch_cases::run();
+    held_trigger_cases::run();
     air_turn_cases::run();
     stance_turn_cases::run();
     weak_pop_cases::run();

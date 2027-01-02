@@ -170,3 +170,106 @@ inline void run() {
     fixture::redirect_pose=false;refuse_at=-1;surface_ride_program_cases::restore();
 }
 }
+// A held jump across the step, with the real button and the real stick gesture. On the Deck every
+// ride with A down bounced straight back (AC483, 3 of 3, without the game's own hop): the crouch
+// belongs to our jump, and the lift must not take that for a trick of its own. The jump still comes.
+namespace step_up_crouch_cases {
+using namespace dingosdk;
+namespace program=control_program;
+constexpr unsigned period=33;
+struct Trial {
+    float speed{7},away{1.5f};
+    unsigned free{605};              // What the game calls the board without its wheels down.
+    unsigned press{70},held{2000};    // From the start, in ms.
+    bool lift{true};
+};
+struct Seen {bool hit{},crossed{},crouched{},flick{},let_go{};float slowest{1000},flick_at{};};
+inline Seen play(const program::Definition& def,const Trial& t) {
+    program::cancel_all();fixture::reset_frame();skater_control::State native;Seen seen;
+    constexpr float rise=.11f,rest=step_up_cases::rest,dt=1.f/30;
+    step_up::Vector p{20,3+rest,100-t.away},v{0,0,t.speed};
+    unsigned down=0,popped=0;std::int16_t stick=0;bool up_there=false;
+    fixture::redirect_pose=true;fixture::redirect_up={0,1,0};fixture::motion_available=true;
+    const auto publish=[&](unsigned step) {
+        const bool stands=p[1]<=(up_there?3+rise:3.f)+rest+.0005f;
+        if(stick<0){++down;seen.crouched=seen.crouched || down>2;}
+        else {
+            if(down && !popped && stick>0) {
+                if(stands){popped=step;seen.flick=true;seen.flick_at=p[2];} // With the wheels down, or it is lost.
+            } else if(down && !popped)seen.let_go=true;
+            down=0;
+        }
+        const bool rises=popped!=0;
+        const unsigned state=rises?step-popped<2?103u:201u:stands?100u:t.free;
+        skater_control::Sample sample{true,state,rises && step-popped>=2?2u:state==100?1u:0u};
+        sample.words[1]=rises || !stands?0u:0xc000u;sample.words[3]=down>1?0x2000u:0u;
+        const auto at=1000+period*step;
+        fixture::redirect_position=fixture::motion_position=p;fixture::motion_velocity=v;
+        fixture::observed=native.observe(at,{1,2,3,4,5},sample,{true,rises?1:-1,6},false,dt);
+        if(step)fixture::listener({fixture::rider,sample,{},fixture::observed,at,fixture::observed.physics_seconds,false});
+        fixture::diagnostic_sample=sample;
+    };
+    publish(0);
+    check(program::configure("ride",def,1000).empty(),"a jump and a ride configure");
+    unsigned row=0;
+    for(unsigned now=1001;now<=1000+period*60 && !popped && !seen.hit && p[2]<104;++now) {
+        if(now%8==0) {
+            input::PadOutput pad{};
+            if(now>=1000+t.press && now<1000+t.press+t.held)pad.buttons=0x1000;
+            fixture::diagnostic_active=true;fixture::diagnostic_clock=now;
+            program::observe(0,pad,now,true);
+            auto out=pad;program::mask(0,out);stick=out.right_y;
+        }
+        if(now!=1000+period*(row+1))continue;
+        fixture::diagnostic_clock=now+1;publish(++row);
+        if(row%7==1 && t.lift && p[2]<100) {
+            const auto owner=program::binding("ride",now);check(owner.has_value(),"the program goes on");
+            if(owner)(void)program::step_up("ride",{*owner,1u<<15,now+600u,{20,3,100},{0,0,-1},rise},now);
+        }
+        air_writer_calls=0;step_up_cases::refuse_at=-1;
+        program::execute_air_motion(3,now+1,step_up_cases::writer);
+        if(air_writer_calls)v=step_up_cases::wrote;
+        else if(p[1]>(up_there?3+rise:3.f)+rest+.0005f)v[1]-=9.81f*dt;
+        seen.slowest=std::min(seen.slowest,step_up::level(v));
+        const auto from=p;
+        for(unsigned k=0;k<3;++k)p[k]+=v[k]*dt;
+        for(const float reach:{step_up_cases::wheel,-step_up_cases::wheel})
+            if(from[2]+reach<100 && p[2]+reach>=100 &&
+               from[1]+(p[1]-from[1])*(100-from[2]-reach)/(p[2]-from[2])-rest<3+rise-.0005f){seen.hit=true;p=from;}
+        up_there=p[2]-step_up_cases::wheel>=100;
+        const float stands=(up_there?3+rise:3)+rest;
+        if(p[1]<stands+.002f && v[1]<=0){p[1]=stands;v[1]=0;}
+    }
+    seen.crossed=p[2]>100.3f;fixture::diagnostic_active=false;
+    return seen;
+}
+inline void run() {
+    const auto catalog=fixture::catalog;
+    fixture::catalog=std::make_shared<skater_actions::NativeGestureCatalog>();
+    fixture::catalog->prepared.emplace_back(std::uint8_t{1},false,skater_actions::NativeGestureContext::ground,
+        std::vector<skater_actions::StickStep>{{0,6000,-32000},{18,6000,32000},{21,0,0},{53,0,0}});
+    fixture::rider={1,2,3,4,5};fixture::native_ready=fixture::gesture_permitted=fixture::catalog_ready=true;
+    auto def=definition();def.control_order={14,15,12};def.capture_buttons=0xd000;def.press_wait=program::PressWaitPolicy{250,300,250};
+    def.observe_motion=true;
+    auto& pop=def.rules.front();pop.action=program::Action::ollie;pop.pattern.required_tags=2;pop.pattern.steps[0].code=12;
+    Trial plain;plain.lift=false;check(play(def,plain).hit,"without the lift he meets the step with A down too");
+    unsigned rides=0,hits=0,lost=0,unseen=0;
+    for(const float speed:{2.f,5.f,6.f,7.f,8.f})for(const unsigned free:{605u,200u,100u})for(unsigned i=0;i<7;++i)
+        for(const unsigned press:{70u,130u})for(const unsigned held:{2000u,400u,300u,250u,200u}) {
+            Trial t;t.speed=speed;t.free=free;t.press=press;t.held=held;
+            t.away=.5f+speed*.2f+.033f*static_cast<float>(i);
+            const auto s=play(def,t);
+            // A jump let go before the step is his own, from there.
+            if(s.flick && s.flick_at<100)continue;
+            ++rides;hits+=s.hit || !s.crossed || s.slowest<speed-.01f;
+            const float over=(t.away+.24f)/speed*1000;
+            lost+=s.let_go || (held<2000 && static_cast<float>(press+held)<over+300 && !s.flick && !s.hit);
+            if(held==2000)unseen+=!s.crouched;
+        }
+    std::cout<<"crouched over a step: "<<rides<<" rides, "<<hits<<" hits, "<<lost<<" jumps lost\n";
+    check(rides>300 && !hits,"a crouched rider goes over it with his speed");
+    check(!unseen,"the crouch is the game's to see");
+    check(!lost,"and his jump comes behind it");
+    fixture::catalog=catalog;fixture::redirect_pose=false;program::cancel_all();fixture::reset_frame();
+}
+}

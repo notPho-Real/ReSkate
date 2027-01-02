@@ -213,7 +213,8 @@ int configure(lua_State* L) {
             number_field(L,row,"control",15,0,true),number_field(L,row,"cancel_controls",0x3ffffu,0,true),
             boolean_field(L,row,"require_launch_input"),
             number_field(L,row,"tap_ms",control_program::RailEntryPolicy::longest_tap_ms,0),
-            boolean_field(L,row,"late_launch_input")};
+            boolean_field(L,row,"late_launch_input"),
+            number_field(L,row,"reach_cm",control_program::RailEntryPolicy::longest_reach_cm,0)};
         if(!policy.valid() || !(definition.capture_buttons&(1u<<policy.control)) ||
            std::find(definition.control_order.begin(),definition.control_order.end(),policy.control)==definition.control_order.end())
             luaL_error(L,"rail entry requires a declared captured button and separate conflicting controls");
@@ -505,7 +506,7 @@ int press(lua_State* L) {
     field_number(L,"observed_at",static_cast<double>(value->observed_at));
     field_number(L,"control",control);identity(L,"balance_episode",value->balance_episode);
     field_number(L,"direction",value->direction);
-    field_bool(L,"released",value->released);field_bool(L,"claimed",value->claimed);
+    field_bool(L,"released",value->released);field_bool(L,"claimed",value->claimed);field_bool(L,"turned",value->turned);
     field_bool(L,"direct_candidate",value->direct_candidate);
     if(value->push_lease_owner)identity(L,"push_lease_owner",value->push_lease_owner);
     native_frame(L,value->origin);lua_setfield(L,-2,"origin");
@@ -1457,6 +1458,9 @@ void install_control_program_api(Plugin&,lua_State* L) {
     lua_pushnumber(L,static_cast<double>(transfer_guide::early_press_ms));lua_setfield(L,-2,"guided_early_ms");
     lua_pushnumber(L,static_cast<double>(transfer_guide::foot_press_ms));lua_setfield(L,-2,"guided_foot_ms");
     lua_pushboolean(L,1);lua_setfield(L,-2,"guided_under_flip");
+    // An RT held since before the wheels left may start one as well, however old it is,
+    // counted from the take-off. Also one that turned the board on the ground.
+    lua_pushboolean(L,1);lua_setfield(L,-2,"guided_held");
     // How far along the wall from its aim a guided flight may start, in metres.
     lua_pushnumber(L,static_cast<double>(landing_pitch::greatest_shift));lua_setfield(L,-2,"guided_shift");
     // This host can choose where the game's own path crosses the lip: a guide's path.

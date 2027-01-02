@@ -61,6 +61,15 @@ public:
         value.owner=owner;value.deadline=deadline;
         return true;
     }
+    // One owner is done with a button that is still down and gives it to the next.
+    // The press was consumed once and stays so. Letting go ends any such right.
+    bool pass(std::size_t channel,std::uint64_t sequence,Owner from,Owner to,std::uint64_t deadline) noexcept {
+        if(channel>=Count || !sequence || from==unclaimed_ || to==unclaimed_)return false;
+        auto& value=records_[channel];
+        if(value.press.sequence!=sequence || value.owner!=from || value.released)return false;
+        value.owner=to;value.deadline=deadline;
+        return true;
+    }
 private:
     std::array<ControlToken,Count> channels_;
     std::array<Record,Count> records_{};

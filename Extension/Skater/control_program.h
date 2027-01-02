@@ -117,8 +117,12 @@ struct RailEntryPolicy {
     // Optional. Takeoff assistance that was held back for want of input is made
     // up for on the way down once the button is held in that same flight.
     bool late_launch_input{};
+    // Optional, off at zero. So far beside the spot where he would land, a rail the game
+    // does not aim at still takes him while the button is held.
+    static constexpr unsigned longest_reach_cm=100;
+    unsigned reach_cm{};
     bool valid() const noexcept {
-        return control>=4 && control<16 && cancel_controls<=0x3ffffu && tap_ms<=longest_tap_ms &&
+        return control>=4 && control<16 && cancel_controls<=0x3ffffu && tap_ms<=longest_tap_ms && reach_cm<=longest_reach_cm &&
             (!late_launch_input || require_launch_input) && !(cancel_controls&(1u<<control));
     }
 };
@@ -309,6 +313,7 @@ struct Press {
     skater_control::Frame origin{},current{},release_origin{};
     Capture capture{};
     bool released{},claimed{},lost{},direct_candidate{};
+    bool turned{}; // A turn on the ground used this press.
     std::uint64_t balance_episode{}; // Physical balance ownership at the original press.
     skater_control::Frame landing_truck{}; // Landing witness only, no general claim.
     // Read-only witness for a push lease already emitted, never an action or renewal.
@@ -320,6 +325,9 @@ struct Press {
 // This grants input ownership only, never native actor admission.
 std::optional<Press> press(std::string_view owner,unsigned control,std::uint64_t sequence,
     bool claim,std::uint64_t now,bool next=false) noexcept;
+// From when the press counts for this flight. A trigger held over the edge of the
+// ground counts from there, like one pressed at that moment.
+std::uint64_t flight_press_at(const Press& press) noexcept;
 struct Decision {
     std::uint64_t press{},release{},through{},valid_until{};
     std::optional<Action> action; // No supported action: acknowledge without substitution.
@@ -447,6 +455,7 @@ struct AirMotionRequest {
     bool redirect_clear{}; // Extra terminal segments in the completed clearance batch.
     bool contact{}; // Set for a prepared contact motion only, never from a plugin's request.
     bool late_launch{}; // The game's own held back takeoff assistance, never from a plugin's request.
+    bool rail_reach{}; // With late_launch: to a rail the game does not aim at. May begin while he rises.
 };
 // Only the existing native physical target callback consumes this. No script
 // pose, raw shape or normal crosses the public request/receipt boundary.
