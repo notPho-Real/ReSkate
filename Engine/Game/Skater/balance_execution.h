@@ -63,7 +63,7 @@ public:
            (direction!=-1 && direction!=1) || at>now || now-at>policy_.air_request_ms ||
            !fresh(frame,now) || !eligible(frame))return false;
         origin_=frame;direction_=direction;at_=at;sequence_=sequence;pending_=true;
-        admission_.reset();episode_.reset();input_.cancel();
+        admission_.reset();episode_.reset();input_.cancel();shaken_=false;
         return true;
     }
     // The new pair authorizes one side change after a physical Pivot. Keep
@@ -209,6 +209,7 @@ public:
     }
     void observe(const Frame& frame,const BalanceEpisode::PivotMotion& motion={}) noexcept {
         motion_=motion;
+        shake(frame);
         update_support_turn(frame,frame.sampled_at,true);
         release_.retire_observed(frame.sampled_at,frame);
         turn_link_.observe(BalanceTurnLink::Observation::from_frame(frame));
@@ -295,6 +296,12 @@ public:
             support=BalanceInput::Support::riding;
         // Neither truck counts for or against the Manual while it levels out.
         if(admission_.levelling(frame))support=BalanceInput::Support::unknown;
+        // Nor while a curb or a bump has the board, before the Manual has begun.
+        shake(frame);
+        if(shaken_) {
+            if(now<at_ || now-at_>shaken_ms)stop();
+            support=BalanceInput::Support::unknown;
+        }
         // Original episode ownership retains pressure through native contact
         // rebound. Only its independent support predicate permits integration.
         if(episode_.established() && episode_.owned() && frame.valid &&
@@ -348,6 +355,20 @@ public:
             direction_,sequence_,at_,episode_.serial(),episode_.integration_step(),release_.pending(),episode_.pivot_evidence()};
     }
 private:
+    // A Manual flicked on the ground takes about 0.2 s to lift its truck. A curb or a
+    // bump in that time throws the board up, and it comes down one truck at a time.
+    // The other truck first looked like the wrong Manual, and the flick was dropped
+    // (AC497, 2 of 3 up a curb). So the trucks say nothing until all four wheels are
+    // down again. A flick is kept for 0.7 s, as one made during a Revert.
+    static constexpr std::uint64_t shaken_ms=700;
+    void shake(const Frame& frame) noexcept {
+        if(!input_.busy() || input_.from_air() || input_.confirmed() || episode_.established() ||
+           support_sequence_ || turn_link_.direction || switching()) {shaken_=false;return;}
+        if(!fresh(frame,frame.sampled_at) || !same_owner(frame))return;
+        if(frame.airborne || !frame.contacts)shaken_=true;
+        else if(frame.state==100 && frame.mode==1 && frame.contacts==0xc000u)shaken_=false;
+    }
+    bool shaken_{};
     struct TruckSwitch {
         Frame last{};
         std::uint64_t started{},delivered_at{};

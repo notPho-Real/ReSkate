@@ -2624,8 +2624,10 @@ bool apply_input_air_motion(const control_program::AirMotionExecution& execution
             checking("contact_changed");
             NoBailSkater checked{};
             const auto live=control_observer::sample(checked);
-            const auto current=control_observer::correlate(GetTickCount64(),checked,live);
-            source_require(checked==owner && current==execution.frame &&
+            // A lift goes on through the states of the game's own hop (step_up::follows).
+            const auto current=execution.lift?control_observer::binding_owner(GetTickCount64(),checked,live):
+                control_observer::correlate(GetTickCount64(),checked,live);
+            source_require(checked==owner && current==execution.frame && (!execution.lift || step_up::follows(live)) &&
                 GetTickCount64()<execution.request.valid_until && !multiplayer_session_active() &&
                 session_boosts_allowed() && !competition_stock_physics() && !rollout_conflict(GetTickCount64()),
                 "Landing contact changed before publication.");

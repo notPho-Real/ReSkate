@@ -27,6 +27,8 @@ inline bool setup(unsigned tap,bool late) {
     def.control_order={13,14,15,12,8,16,6,9,17,7};def.capture_buttons=0xf38f;def.capture_axes=12;
     auto& rule=def.rules.front();rule.action=cp::Action::rail_align;
     rule.pattern.steps[0].code=15;rule.cancel_controls=0x37030;
+    auto flip=def.rules.front();flip.action=cp::Action::kickflip;flip.pattern.steps[0].code=14;flip.cancel_controls=0;
+    def.rules.push_back(flip);
     def.rail_entry=cp::RailEntryPolicy{15,0x37030,true,tap,late};def.capture_triggers=3;def.observe_motion=true;
     f.airborne=false;f.state=103;f.mode=1;f.contacts=0xc000;f.sampled_at=100;
     const bool ready=cp::configure("reach",def,100).empty();
@@ -102,9 +104,12 @@ struct Late {
     unsigned tap=0;               // How long a button let go still counts.
     bool flip=false;              // The board turns under him: its own speed is not his.
     std::uint64_t flicked=0;      // When the flip's button went down, for 30 ms.
+    std::uint16_t trick=0x4000;   // The button that was, or one that flips nothing.
+    unsigned refused=0;           // So many writes come when the button is not known for a moment.
 };
 // How long he had from the correction on, and the steps of it that the button did not count.
 inline float had=0;
+inline float flight_497=0; // And how long he had flown when it was asked for.
 inline unsigned uncounted=0;
 // What he was given sideways: the sum over the flight that was left.
 inline float gained(const Late& c) {
@@ -121,6 +126,7 @@ inline float gained(const Late& c) {
     constexpr float g=9.8f,level=3.37f*.732f-.5f*g*.732f*.732f;
     float way=0,height=3.37f*.032f-.5f*g*.032f*.032f,rise=3.37f-g*.032f;
     bool kept=false;
+    unsigned stalls=0;
     for(std::uint64_t at=144;rise>0 || height>level;at+=c.step) {
         if(c.landing && at>=400 && at<400+c.step) {
             auto& f=fixture::observed;
@@ -134,12 +140,15 @@ inline float gained(const Late& c) {
         // AC485, step 17118: 0.28 m/s to the side and 0.4 m/s down that are only the board's.
         if(c.flip && !kept){fixture::motion_velocity[0]+=.278f;fixture::motion_velocity[1]-=.4f;}
         fixture::step(at);
-        everyone(at,curve);
-        if(submits && !kept){kept=true;rise=submitted[1];}
+        // AC497, step 26323: one step after the press the controller's read was not known.
+        const bool stale=at>=c.press && stalls<c.refused;
+        everyone(at+(stale?70:0),curve);
+        if(stale && cp::rail_entry(fixture::rider,at).decision==Decision::allow)++stalls;
+        if(submits && !kept){kept=true;rise=submitted[1];flight_497=static_cast<float>(at-c.step-112)*.001f;}
         if(kept)had+=dt;
         height+=rise*dt-.5f*g*dt*dt;rise-=g*dt;
         std::uint16_t down=at>=c.press && at<c.release?static_cast<std::uint16_t>(y|c.also):std::uint16_t{};
-        if(c.flicked && at>=c.flicked && at<c.flicked+40)down|=0x4000;
+        if(c.flicked && at>=c.flicked && at<c.flicked+40)down|=c.trick;
         pad(down,at+1);
         way+=submitted[0]*static_cast<float>(c.step)*.001f;
         if(kept && at>=c.press && !allowed(at+1))++uncounted;
@@ -169,6 +178,64 @@ inline void after_flip() {
         check(longer==0,"a flip that cannot be done in time stays a fall");
     }
 }
+// What the game makes of a request once it aims at the rail, from the 50 rides of AC485 to
+// AC497. It bends the path so that his body would be over the rail at the rail's own height,
+// whatever was asked for sideways. The board hangs under him and swings back in after a flip.
+struct Ride497 {float beside{},body{},up{};}; // His way to the rail, his height over it, and the speed up.
+inline bool caught_497(const Ride497& c) {
+    constexpr float g=9.8f,dt=1.f/30;
+    const float end=(c.up+std::sqrt(c.up*c.up+2*g*c.body))/g;
+    constexpr std::array swing{.27f,.27f,.26f,.245f,.225f,.20f,.185f,.17f,.155f,.14f,.125f,.11f,.10f,.09f};
+    for(unsigned i=1;i<swing.size();++i) {
+        const float t=static_cast<float>(i)*dt;
+        // Within .32 m of the rail at the end of a step the game takes the board, in the next one.
+        const float beside=c.beside*(1-t/end)+swing[i-1];
+        const float over=c.body+c.up*t-.5f*g*t*t-.84f;
+        const float next=c.body+c.up*(t+dt)-.5f*g*(t+dt)*(t+dt)-.84f;
+        if(over<=0)return false;
+        if(beside<=.32f && next>-.02f)return true;
+    }
+    return false;
+}
+// AC497, a Varial Kickflip and the button 0.35 to 0.4 s later, six tries: two were caught and
+// four fell. All were steered to the rail. What the game flew is checked against that first.
+inline void into_grind() {
+    struct Try {const char* name;float beside,body,up;std::uint64_t flick,press;bool caught;};
+    constexpr std::array tries{Try{"27407",.2715f,1.42f,-.30f,40,440,true},Try{"27644",.3874f,1.39f,-.19f,44,444,false},
+        Try{"27843",.3944f,1.42f,.04f,32,432,false},Try{"28044",.3070f,1.42f,.11f,32,430,true},
+        Try{"28281",.3953f,1.42f,.04f,37,437,false},Try{"28489",.3928f,1.39f,-.19f,28,428,false}};
+    for(const auto& t:tries)
+        check(caught_497({t.beside,t.body,t.up})==t.caught,"the picture of the game's path tells the six tries apart");
+    for(const auto& t:tries)for(const unsigned step:{16u,33u})for(const int side:{-1,1})for(unsigned lag=0;lag<33;lag+=8) {
+        // The launch of these logs is at 112 here.
+        const float way=gained({.press=112+t.press+lag,.shift={static_cast<float>(side)*t.beside,0,0},.step=step,.flip=true,.flicked=112+t.flick+lag});
+        // His body is where the plain jump has it when the request is made.
+        const float flown=flight_497;
+        const float body=.888f+3.37f*flown-4.9f*flown*flown;
+        // Half a step later than all six there is no longer time for the furthest, and he rides on.
+        const bool good=submits?caught_497({t.beside,body,submitted[1]}):lag>16;
+        if(!good)std::cerr<<"flip into grind "<<t.name<<" step "<<step<<" lag "<<lag<<": times "<<submits<<" way "<<way<<" body "<<body<<" up "<<submitted[1]<<" longer "<<longer<<'\n';
+        check(good,"a flip into a grind is caught");
+        check(longer<=.201f && submitted[1]<=.61f,"and nobody sees him float");
+    }
+    // Too far or too late for it: he is left alone, lands beside the rail and rides on.
+    for(const float wide:{.60f,.70f,.90f})for(const unsigned step:{16u,33u}) {
+        gained({.press=552,.shift={wide,0,0},.step=step,.flip=true,.flicked=150});
+        check(!submits,"a rail he would come down just beside is left alone");
+    }
+    // A grab or a direction leaves the board under him: as far as ever, and not kept up for it.
+    for(const std::uint16_t other:{std::uint16_t{0x2000},std::uint16_t{0x0001},std::uint16_t{0x0004}})for(const unsigned step:{16u,33u}) {
+        const float way=gained({.press=440,.shift={.58f,0,0},.step=step,.flicked=150,.trick=other});
+        check(submits==1 && std::abs(way-.58f)<.05f && longer<.10f,"after a grab he gets there as without one");
+    }
+    for(std::uint64_t press=440;press<840;press+=7)for(const float beside:{.1f,.2f,.3f,.4f,.5f,.6f}) {
+        gained({.press=press,.shift={beside,0,0},.step=33,.flip=true,.flicked=140});
+        const float body=.888f+3.37f*flight_497-4.9f*flight_497*flight_497;
+        const bool good=!submits || caught_497({beside,body,submitted[1]});
+        if(!good)std::cerr<<"flip, press "<<press<<" beside "<<beside<<" body "<<body<<" up "<<submitted[1]<<'\n';
+        check(good,"steered means caught");
+    }
+}
 // A tap while the rail is near. At the top of the jump and just before the rail it ran out
 // 0.17 s and one step before he was there (AC485, steps 13394 and 13636): he stood on the rail.
 inline void tapped() {
@@ -196,6 +263,11 @@ inline void late() {
     for(const std::uint64_t pop:{200u,320u,480u})
         check(close_to(gained({.press=190,.pop=pop}),-.2746f),"pressed while the jump's own trick still shows");
     check(close_to(gained({.press=250,.shift={.62f,0,0}}),.62f),"to the other side and further too");
+    for(const unsigned step:{16u,33u}) {
+        check(std::abs(gained({.press=440,.release=520,.step=step,.tap=250,.refused=1})+.2746f)<.13f && submits==1,"a write refused once is asked for again");
+        check(std::abs(gained({.press=470,.step=step,.refused=2})+.2746f)<.13f && submits==1,"and twice");
+        check(close_to(gained({.press=470,.step=step,.refused=5}),0),"but not for ever");
+    }
     check(close_to(gained({.press=770}),0),"just before the landing it is too late");
     check(close_to(gained({.press=250,.shift={1.5f,0,0}}),0),"never faster than the limit");
     check(close_to(gained({.press=5000}),0),"without the button nothing pulls him");
@@ -492,7 +564,7 @@ inline void run() {
     kerbs();
     for(const unsigned allowance:{0u,120u,250u})tap(allowance,After::nothing);
     for(const auto after:{After::another_button,After::trigger,After::caught,After::landed,After::next_flight})tap(250,after);
-    late();after_flip();tapped();
+    late();after_flip();into_grind();tapped();
     check(!cp::RailEntryPolicy{15,0x37030,true,251,false}.valid() && !cp::RailEntryPolicy{15,0x37030,false,0,true}.valid(),
         "a tap has a limit and a held back takeoff needs one");
     check(!strangers_moved,"no other skater is moved by what he asked for");

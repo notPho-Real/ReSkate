@@ -62,6 +62,8 @@ struct Control {
     std::array<std::string, kinds> shaper;
     std::array<std::optional<Shape>, kinds> shapes;
     std::vector<Launch> launches; // under mutex
+    std::atomic<bool> has_refused{}; // refused is set: logged from the client tick, never from a physics step
+    std::optional<Launch> refused;   // under mutex: the newest launch a plugin's shape was not put on
 };
 Control& control() {
     static auto* value = new Control; // process lifetime: hooks may call in until exit
@@ -136,6 +138,10 @@ From classify(Control& c, std::uintptr_t caller_rva, std::int64_t now) noexcept 
 }
 void record(Control& c, Launch launch) {
     std::lock_guard lock(c.mutex);
+    if (launch.reason == "slow" || launch.reason == "not_ours") {
+        c.refused = launch;
+        c.has_refused.store(true, std::memory_order_release);
+    }
     if (c.launches.size() < most_launches) c.launches.push_back(std::move(launch));
 }
 // Physics thread: every call of the jump-trajectory setter.
@@ -275,6 +281,18 @@ void tick(std::uintptr_t client) noexcept {
     const auto base = c.base.load(std::memory_order_acquire);
     if (c.modifying.load(std::memory_order_acquire) && !c.hooked.load(std::memory_order_acquire) && trainer::start_trick_heights(base))
         c.hooked.store(true, std::memory_order_release);
+    if (c.has_refused.exchange(false, std::memory_order_acq_rel)) {
+        std::optional<Launch> refused;
+        {
+            std::lock_guard lock(c.mutex);
+            refused = std::exchange(c.refused, std::nullopt);
+        }
+        if (refused)
+            logging::log(logging::Level::info, logging::Channel::skater,
+                         "A plugin's launch speed was not used: from={} reason={} game={:.2f}/{:.2f}/{:.2f} travel={:.2f}/{:.2f} travel_speed={:.2f}",
+                         name(refused->from), refused->reason, refused->game[0], refused->game[1], refused->game[2],
+                         refused->travel[0], refused->travel[1], refused->travel_speed);
+    }
     // The skater's facing (rows: right, up, forward, position), once it is asked for.
     if (!c.facing_asked.load(std::memory_order_relaxed)) return;
     const auto now = GetTickCount64();

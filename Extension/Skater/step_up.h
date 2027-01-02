@@ -19,7 +19,10 @@ namespace dingosdk::step_up {
 using Vector=std::array<float,3>;
 inline constexpr std::uint64_t longest_arm_ms=600;  // The caller measures the step again.
 inline constexpr std::uint64_t longest_lift_ms=1300; // At the slowest speeds below.
-inline constexpr float lowest=.015f,highest=.21f;   // Metres. Higher is a ledge.
+// Metres. What counts as a ledge is the caller's to say. A street kerb is up to .203, and a road
+// that climbs towards it rises on from where the lift starts, 1.3 m before at 7 m/s. The caller
+// names that with it, since the lift aims from there.
+inline constexpr float lowest=.015f,highest=.32f;
 inline constexpr float slowest=1.f;                 // m/s over the ground.
 inline constexpr float nearing=.5f;                 // Of it straight at the face.
 inline constexpr float shallow=.085f;               // And this part of the whole speed, 5 degrees.
@@ -43,15 +46,24 @@ inline bool valid(const control_program::StepUp& r) noexcept {
     return finite(r.point) && finite(r.out) && r.out[1]==0 && std::abs(level(r.out)-1.f)<.01f &&
         r.rise>=lowest && r.rise<=highest;
 }
-// A truck on the ground. One is enough: a Manual goes on across a kerb.
+// A truck on the ground. One is enough: a Manual goes on across a kerb. The game's own hop (605)
+// begins with the wheels still down, and it is not too late to lift then.
 inline bool rolling(const skater_control::Frame& f) noexcept {
-    return f.valid && !f.airborne && !f.rail_family && f.mode<=2 && (f.state==100 || f.state==103) &&
+    return f.valid && !f.airborne && !f.rail_family && f.mode<=2 && (f.state==100 || f.state==103 || f.state==605) &&
         (f.contacts==0xc000 || f.contacts==0x4000 || f.contacts==0x8000);
 }
 // During the lift the wheels are free, and the game may call that its own hop or a flight.
 inline bool lifted(const skater_control::Frame& f) noexcept {
     return f.valid && !f.rail_family && f.mode<=2 &&
         (f.state==100 || f.state==103 || f.state==605 || f.state==200 || f.state==201);
+}
+// What the game shows while it makes the next move is already the next step's: at a kerb first the
+// crouch mode goes, then the state, then a wheel, each a step before it is published. Taking that for
+// a changed rider lost every step that counts at 7 m/s (build 952: 0 of 2 lifted, 4 steps in each). So the
+// rider has to be the published one, and only what he does now has to be something a lift may follow.
+inline bool follows(const skater_control::Sample& live) noexcept {
+    return live.valid && live.crouch_mode<=2 &&
+        (live.state==100 || live.state==103 || live.state==605 || live.state==200 || live.state==201);
 }
 struct State {
     control_program::StepUp request{};
