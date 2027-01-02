@@ -66,6 +66,11 @@ inline constexpr std::uint32_t root_dynamic_restriction = 0x800;
 inline constexpr std::uintptr_t edge_data = 0x10, shape_generations = 0xff8, context_flags = 0x13cc, context_position = 0x70,
                                 query_half = 0x65e7540;
 inline constexpr std::uint32_t disabled_query = 0x400000;
+// The registry edge_query takes is the object this global points at, null between worlds. The search
+// writes its list and nothing else, needs no grind context, and stops at 100 edges in registry order.
+// It tests each edge by the box around its two ends, so an edge in the list need not cross the box.
+inline constexpr std::uintptr_t edge_registry = 0x77954d8;
+inline constexpr std::size_t edge_list = edge_data + 100 * 0x70;
 // Local grind update: core+0x420 -> update, update+0x10 -> cache,
 // update+0x20 -> evaluator, evaluator+0x10 -> the same cache. Each starts
 // with the skater context. The caller reads the gathered count before the

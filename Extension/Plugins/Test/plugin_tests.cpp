@@ -8237,7 +8237,7 @@ void plugins_request_owned_air_motion() {
     {
         const auto calls=environment.fake.input_air_calls;
         host.apply({script("guided_motion",request+R"(
-            assert(reskate.input.guided_transfers==true) assert(reskate.input.guided_window_ms==400) assert(reskate.input.guided_wait_ms==1500) assert(reskate.input.guided_early_ms==250) assert(reskate.input.guided_foot_ms==500) assert(reskate.input.guided_under_flip==true) assert(math.abs(reskate.input.guided_shift-1.3)<.001)
+            assert(reskate.input.guided_transfers==true) assert(reskate.input.guided_window_ms==400) assert(reskate.input.guided_wait_ms==1500) assert(reskate.input.guided_early_ms==250) assert(reskate.input.guided_foot_ms==500) assert(reskate.input.guided_under_flip==true) assert(reskate.input.guided_held==true) assert(math.abs(reskate.input.guided_shift-1.3)<.001)
             local d=request();d.guide={lever=.7,gap=.12,settle=.12,rate=6.5}
             assert(reskate.input.program_air_motion(d).status=="pending")
         )",permissions)});
@@ -9073,7 +9073,7 @@ void plugins_compile_bounded_input_programs() {
             local function entry()
                 local d=definition()
                 d.control_order={14,15,16,17};d.capture_buttons=0xc000
-                d.rail_entry={control=15,cancel_controls=0x37030,require_launch_input=true,tap_ms=250,late_launch_input=true}
+                d.rail_entry={control=15,cancel_controls=0x37030,require_launch_input=true,tap_ms=250,late_launch_input=true,reach_cm=100}
                 return d
             end
         )";
@@ -9087,6 +9087,9 @@ void plugins_compile_bounded_input_programs() {
                 function(d) d.rail_entry.tap_ms=251 end,
                 function(d) d.rail_entry.tap_ms=-1 end,
                 function(d) d.rail_entry.late_launch_input=1 end,
+                function(d) d.rail_entry.reach_cm=101 end,
+                function(d) d.rail_entry.reach_cm=-1 end,
+                function(d) d.rail_entry.reach_cm=true end,
                 function(d) d.rail_entry.control=3 end,
                 function(d) d.rail_entry.control=16 end,
                 function(d) d.rail_entry.control=15.5 end,
@@ -9103,7 +9106,7 @@ void plugins_compile_bounded_input_programs() {
         const auto& entry=entry_environment.fake.input_program->rail_entry;
         check(entry_environment.fake.input_program_writes==1 && entry &&
             entry->control==15 && entry->cancel_controls==0x37030 && entry->require_launch_input &&
-            entry->tap_ms==250 && entry->late_launch_input,"only a declared original entry control");
+            entry->tap_ms==250 && entry->late_launch_input && entry->reach_cm==100,"only a declared original entry control");
         for(const auto permissions:{R"("skater.control","input","skater.read")",
                 R"("input.write","input","skater.read")",R"("input.write","skater.control","skater.read")",
                 R"("input.write","skater.control","input")"}) {
